@@ -11,6 +11,7 @@
 using namespace cute;
 
 //Writing out the TMA code in the Host before using it in the kernel. 
+// Note: The TMA is an async proxy; and therefore requires a barrier to understand what a generic proxy does. 
 
 template<typename T, typename I, typename BM, class BN> 
 
