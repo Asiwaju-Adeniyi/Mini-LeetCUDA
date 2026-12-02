@@ -1,7 +1,7 @@
 
 
 template<int BSS, int BCS> //BSD: Block Strided Shape, BCD: Block Contiguous Shape. 
-__device__ __forceinline__ tensorMapKernel(const __grid_constant__ CUtensorMap dstTmapA, 
+void tensorMapKernel(const __grid_constant__ CUtensorMap dstTmapA, 
     const __grid_constant__ CutensorMap dstTmapB,
     half gPtrA, half gPtrB 
     int tileHeight, int tileWidth) {
@@ -23,3 +23,6 @@ __device__ __forceinline__ tensorMapKernel(const __grid_constant__ CUtensorMap d
             
         )
     }
+
+
+    

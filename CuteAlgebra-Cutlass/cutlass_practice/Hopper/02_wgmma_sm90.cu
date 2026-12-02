@@ -15,7 +15,7 @@ using namespace cute;
 
 template<typename T, typename I, typename BM, class BN> 
 
-void host_CTA(T* data, I M, I N) {
+void host_TMA(T* data, I M, I N) {
 
     //global memory tensor object creation
     auto gLayout = make_layout(make_shape(M, N), LayoutRight{});
