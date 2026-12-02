@@ -34,7 +34,7 @@ void host_TMA(T* data, I M, I N, I K) {
 
     //call the function
 
-    tmaLoadFunction<BM, BN> <<<dim3{M/BM, N/BN, 1}>>>(tmaLoad, gTensorA, sLayoutA, gTensorB, sLayoutB);
+    kernel_TMA<BM, BN> <<<dim3{M/BM, N/BN, 1}>>>(tmaLoad, gTensorA, gTensorB, sLayoutA, sLayoutB);
 }
 
 
@@ -42,7 +42,7 @@ void host_TMA(T* data, I M, I N, I K) {
 
 template<typename T, int mBlock, int nBlock, int kBlock, class TmaLoad, typename gmemTensor> 
 
-void kernel_TMA(__grid_constant__ const TmaLoad tmaLoad, gmemTensor gmem_tensorA, gmemTensor gmem_tensorB) {
+__global__ void kernel_TMA(__grid_constant__ const TmaLoad tmaLoad, gmemTensor gmem_tensorA, gmemTensor gmem_tensorB) {
 
     __shared__ void smemBufferA[mBlock * kBlock];
     __shared__ void smemBufferB[nBlock * kBlock];
@@ -60,8 +60,38 @@ void kernel_TMA(__grid_constant__ const TmaLoad tmaLoad, gmemTensor gmem_tensorA
     auto smemTensorB = make_tensor(make_smem_ptr(smemBufferB), smemLayoutB);
 
 
+  if (threadIdx.x == 24) {
 
+    //This is like informing the TMA descriptor what the global tensors look like so it can access it. 
+      auto gmemTensorCoordA = tmaLoad.get_tma_tensor(shape(gmem_tensorA));
+      auto gmemTensorCoordB = tmaLoad.get_tma_tensor(shape(gmem_tensorB));
+
+    //Carving out tiles per CTA for loading. 
+      auto gmemTensorCoordCta_A = 
+      local_tile(gmemTensorCoordA, Tile(Int<mBlock>{}, Int<kBock>{}), make_coord(BlockIdx.x, BlockIdx.y));
+      auto gmemTensorCoordCta_B = 
+      local_tile(gmemTensorCoordB, Tile(Int<nBlock>{}, Int<kBlock>{}, make_coord(BlockIdx.x, BlockIdx.y)));
+
+      initialize_barrier(tma_mbarrier, 1); //since one thread triggers the TMA instruction. 
+
+      set_barrier_transaction_bytes(tma_mbarrier, exp_trans_bytesA);
+      set_barrier_transaction_bytes(tma_mbarrier, exp_trans_bytesB);
+
+      auto expLoadPerCTA = tmaLoad.get_slice(24);
+      
+      copy(tmaLoad.with(tma_mbarrier), 
+      expLoadPerCTA.partition_S(gmemTensorCoordCta_A), expLoadPerCTA.partition_D(smemTensorA));
+
+      copy(tmaLoad.with(tma_mbarrier), 
+      expLoadPerCTA.partition_S(gmemTensorCoordCta_B), expLoadPerCTA.partition_D(smemTensorB))
+
+}
+
+     __syncthreads();
+
+     wait_barrier(tma_mbarrier, 0); //expected phase bit change at completion. 
 
 
 }
+
 
