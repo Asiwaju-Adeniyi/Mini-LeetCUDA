@@ -13,16 +13,17 @@ using namespace cute;
 //Writing out the TMA code in the Host before using it in the kernel. 
 // Note: The TMA is an async proxy; and therefore requires a barrier to understand what a generic proxy does. 
 
-template<typename T, typename I, typename BM, class BN, class BK> 
+template<typename T, typename I, int BM, int BN, int BK> 
 
-void host_TMA(T* data, I M, I N, I K) {
+void host_TMA(T* A, T* B, I M, I N, I K) {
 
     //global memory tensor object creation
     auto gLayoutA = make_layout(make_shape(M, K), LayoutRight{});
-    auto gTensorA = make_tensor(make_gmem_ptr(T), gLayout);
+    auto gTensorA = make_tensor(make_gmem_ptr(A), gLayoutA);
 
     auto gLayoutB = make_layout(make_shape(N, K), LayoutRight{});
-    auto gTensorB = make_tensor(make_gmem_ptr(T), gLayoutB{});
+    auto gTensorB = make_tensor(make_gmem_ptr(B), gLayoutB);
+
 
      //shared memory tensor object creation
     auto sLayoutA = make_layout(make_shape(BM, BK), LayoutRight{});
@@ -34,18 +35,19 @@ void host_TMA(T* data, I M, I N, I K) {
 
     //call the function
 
-    kernel_TMA<BM, BN> <<<dim3{M/BM, N/BN, 1}>>>(tmaLoad, gTensorA, gTensorB, sLayoutA, sLayoutB);
+    kernel_TMA<T, BM, BN, BK> <<<dim3{M/BM, N/BN, 1}, 1>>>(tmaLoadA, tmaLoadB, gTensorA, gTensorB, sLayoutA, sLayoutB);
 }
 
 
 //Now we define the TMA loading kernel
 
-template<typename T, int mBlock, int nBlock, int kBlock, class TmaLoad, typename gmemTensor> 
+template<typename T, int mBlock, int nBlock, int kBlock, class TmaLoadA, class TmaLoadB, typename gmemTensor> 
 
-__global__ void kernel_TMA(__grid_constant__ const TmaLoad tmaLoad, gmemTensor gmem_tensorA, gmemTensor gmem_tensorB) {
+__global__ void kernel_TMA(__grid_constant__ const TmaLoadA tmaLoadA, __grid_constant__ const TmaLoadB tmaLoadB, 
+    gmemTensor gmem_tensorA, gmemTensor gmem_tensorB) {
 
-    __shared__ void smemBufferA[mBlock * kBlock];
-    __shared__ void smemBufferB[nBlock * kBlock];
+    __shared__ T smemBufferA[mBlock * kBlock];
+    __shared__ T smemBufferB[nBlock * kBlock];
     __shared__ uint64_t tma_mbarrier; //barrier to synchronize async proxy (tma here) with generic proxy other memory operations that are asynchronous
     
     //In CUDA C++barriers require 3 things: arrival counts, transaction byte count, phase (0, 1). 
@@ -53,36 +55,37 @@ __global__ void kernel_TMA(__grid_constant__ const TmaLoad tmaLoad, gmemTensor g
     constexpr int exp_trans_bytesA = mBlock * kBlock * sizeof(T); 
     constexpr int exp_trans_bytesB = nBlock * kBlock * sizeof(T);
 
-    auto smemLayoutA = make_layout(make_shape(mBlock * kBlock), LayoutRight{});
-    auto smemLayoutB = make_layout(make_shape(nBlock * kBlock), LayoutRight{});
+    auto smemLayoutA = make_layout(make_shape(mBlock, kBlock), LayoutRight{});
+    auto smemLayoutB = make_layout(make_shape(nBlock, kBlock), LayoutRight{});
 
     auto smemTensorA = make_tensor(make_smem_ptr(smemBufferA), smemLayoutA);
     auto smemTensorB = make_tensor(make_smem_ptr(smemBufferB), smemLayoutB);
 
 
-  if (threadIdx.x == 24) {
+  if (threadIdx.x == 0) {
 
     //This is like informing the TMA descriptor what the global tensors look like so it can access it. 
-      auto gmemTensorCoordA = tmaLoad.get_tma_tensor(shape(gmem_tensorA));
-      auto gmemTensorCoordB = tmaLoad.get_tma_tensor(shape(gmem_tensorB));
+      auto gmemTensorCoordA = tmaLoadA.get_tma_tensor(shape(gmem_tensorA));
+      auto gmemTensorCoordB = tmaLoadB.get_tma_tensor(shape(gmem_tensorB));
 
     //Carving out tiles per CTA for loading. 
       auto gmemTensorCoordCta_A = 
-      local_tile(gmemTensorCoordA, Tile(Int<mBlock>{}, Int<kBock>{}), make_coord(BlockIdx.x, BlockIdx.y));
+      local_tile(gmemTensorCoordA, Tile<Int<mBlock>, Int<kBlock>>{}, make_coord(BlockIdx.x, BlockIdx.y));
       auto gmemTensorCoordCta_B = 
-      local_tile(gmemTensorCoordB, Tile(Int<nBlock>{}, Int<kBlock>{}, make_coord(BlockIdx.x, BlockIdx.y)));
+      local_tile(gmemTensorCoordB, Tile<Int<nBlock>, Int<kBlock>>{}, make_coord(BlockIdx.x, BlockIdx.y));
 
       initialize_barrier(tma_mbarrier, 1); //since one thread triggers the TMA instruction. 
 
       set_barrier_transaction_bytes(tma_mbarrier, exp_trans_bytesA);
       set_barrier_transaction_bytes(tma_mbarrier, exp_trans_bytesB);
 
-      auto expLoadPerCTA = tmaLoad.get_slice(24);
+     auto loadSliceA = tmaLoadA.get_slice(0);
+     auto loadSliceB = tmaLoadB.get_slice(0);
       
-      copy(tmaLoad.with(tma_mbarrier), 
+      copy(tmaLoadA.with(tma_mbarrier), 
       expLoadPerCTA.partition_S(gmemTensorCoordCta_A), expLoadPerCTA.partition_D(smemTensorA));
 
-      copy(tmaLoad.with(tma_mbarrier), 
+      copy(tmaLoadB.with(tma_mbarrier), 
       expLoadPerCTA.partition_S(gmemTensorCoordCta_B), expLoadPerCTA.partition_D(smemTensorB))
 
 }
