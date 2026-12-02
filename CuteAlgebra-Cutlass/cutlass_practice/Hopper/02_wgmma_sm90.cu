@@ -13,19 +13,24 @@ using namespace cute;
 //Writing out the TMA code in the Host before using it in the kernel. 
 // Note: The TMA is an async proxy; and therefore requires a barrier to understand what a generic proxy does. 
 
-template<typename T, typename I, typename BM, class BN> 
+template<typename T, typename I, typename BM, class BN, class BK> 
 
-void host_TMA(T* data, I M, I N) {
+void host_TMA(T* data, I M, I N, I K) {
 
     //global memory tensor object creation
-    auto gLayout = make_layout(make_shape(M, N), LayoutRight{});
-    auto gTensor = make_tensor(make_gmem_ptr(T), gLayout);
+    auto gLayoutA = make_layout(make_shape(M, K), LayoutRight{});
+    auto gTensorA = make_tensor(make_gmem_ptr(T), gLayout);
+
+    auto gLayoutB = make_layout(make_shape(N, K), LayoutRight{});
+    auto gTensorB = make_tensor(make_gmem_ptr(T), gLayoutB{});
 
      //shared memory tensor object creation
-    auto sLayout = make_layout(make_shape(BM, BN), LayoutRight{});
+    auto sLayoutA = make_layout(make_shape(BM, BK), LayoutRight{});
+    auto sLayoutB = make_layout(make_shape(BN, BK), LayoutRight{});
 
     //create the TMA load object that takes global and shared memory tensor objects as parameters 
-    auto tmaLoad = make_tma_copy(SM90_TMA_LOAD{}, gTensor, sLayout);
+    auto tmaLoadA = make_tma_copy(SM90_TMA_LOAD{}, gTensorA, sLayoutA);
+    auto tmaLoadB = make_tma_copy(SM90_TMA_LOAD{}, gTensorB, sLayoutB);
 
     //call the function
 
