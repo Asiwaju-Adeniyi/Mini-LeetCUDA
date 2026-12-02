@@ -6,7 +6,7 @@
 #include <thrust/device_vector.h>
 #include <cute/tensor.hpp>
 #include <cuda_fp16.h>
- #include <cutlass/arch/barrier.h>
+#include <cutlass/arch/barrier.h>
 
 using namespace cute;
 
@@ -34,8 +34,34 @@ void host_TMA(T* data, I M, I N, I K) {
 
     //call the function
 
-    tmaLoadFunction<BM, BN> <<<dim3{M/BM, N/BN, 1}>>>(tmaLoad, gTensor, sLayout);
+    tmaLoadFunction<BM, BN> <<<dim3{M/BM, N/BN, 1}>>>(tmaLoad, gTensorA, sLayoutA, gTensorB, sLayoutB);
 }
 
 
+//Now we define the TMA loading kernel
+
+template<typename T, int mBlock, int nBlock, int kBlock, class TmaLoad, typename gmemTensor> 
+
+void kernel_TMA(__grid_constant__ const TmaLoad tmaLoad, gmemTensor gmem_tensorA, gmemTensor gmem_tensorB) {
+
+    __shared__ void smemBufferA[mBlock * kBlock];
+    __shared__ void smemBufferB[nBlock * kBlock];
+    __shared__ uint64_t tma_mbarrier; //barrier to synchronize async proxy (tma here) with generic proxy other memory operations that are asynchronous
+    
+    //In CUDA C++barriers require 3 things: arrival counts, transaction byte count, phase (0, 1). 
+    //We use transaction bytes here. 
+    constexpr int exp_trans_bytesA = mBlock * kBlock * sizeof(T); 
+    constexpr int exp_trans_bytesB = nBlock * kBlock * sizeof(T);
+
+    auto smemLayoutA = make_layout(make_shape(mBlock * kBlock), LayoutRight{});
+    auto smemLayoutB = make_layout(make_shape(nBlock * kBlock), LayoutRight{});
+
+    auto smemTensorA = make_tensor(make_smem_ptr(smemBufferA), smemLayoutA);
+    auto smemTensorB = make_tensor(make_smem_ptr(smemBufferB), smemLayoutB);
+
+
+
+
+
+}
 
