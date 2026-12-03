@@ -53,9 +53,9 @@ void tensorMapKernel(CUtensorMap dstTmapA,
 
     __device__ static inline uint64_t matDescEncode(uint64_t x) {return (((x) & 0x3FFFF) >> 0x4);}
 
-    __device__ uint makeSmemDesc(bf16* ptr) {
+    __device__ static_inline uint64_t makeSmemDesc(bf16* ptr) {
         uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(ptr));
-        uint64_t desc = 0ULL; 
+        uint64_t desc = 0x0000000000000000; 
 
         desc |= matDescEncode(addr);
         desc |= matDescEncode(addr);
