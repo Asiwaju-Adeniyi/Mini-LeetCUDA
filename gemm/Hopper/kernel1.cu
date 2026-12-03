@@ -55,12 +55,12 @@ void tensorMapKernel(CUtensorMap dstTmapA,
 
     __device__ uint makeSmemDesc(bf16* ptr) {
         uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(ptr));
-        uint64_t desc = 0x0000000000000000; 
+        uint64_t desc = 0ULL; 
 
-        desc |= matrix_descriptor_encode(addr);
-        desc |= matrix_descriptor_encode(addr);
-        desc |= matrix_descriptor_encode((uint64_t)16) << 16;
-        desc |= matrix_descriptor_encode((uint64_t)1024) << 32;
+        desc |= matDescEncode(addr);
+        desc |= matDescEncode(addr);
+        desc |= matDescEncode((uint64_t)16) << 16;
+        desc |= matDescEncode((uint64_t)1024) << 32;
         desc |= 1llu << 62;
 
         return desc;
@@ -80,4 +80,42 @@ void tensorMapKernel(CUtensorMap dstTmapA,
         asm volatile("wgmma.wait_group.sync.aligned %0;\n" ::"n"(N) : "memory");
     }
 
+template<int SD, int SA, int SB, int TA, int TB>
+__device__ void wgmma64(float d[4][8], bf16* sA, bf16* sB) {
+    uint64_t desc_a = make_smem_desc(&sA[0]);
+    uint64_t desc_b = make_smem_desc(&sB[0]);
+    asm volatile(
+        "{\n"
+        "wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16 "
+        "{%0,   %1,   %2,   %3,   %4,   %5,   %6,   %7,   "
+        " %8,   %9,   %10,  %11,  %12,  %13,  %14,  %15,  "
+        " %16,  %17,  %18,  %19,  %20,  %21,  %22,  %23,  "
+        " %24,  %25,  %26,  %27,  %28,  %29,  %30,  %31},"
+        " %32,"
+        " %33,"
+        " %34, %35, %36, %37, %38;\n"
+        "}\n"
+        : "+f"(d[0][0]), "+f"(d[0][1]), "+f"(d[0][2]), "+f"(d[0][3]), "+f"(d[0][4]), "+f"(d[0][5]),
+          "+f"(d[0][6]), "+f"(d[0][7]), "+f"(d[1][0]), "+f"(d[1][1]), "+f"(d[1][2]), "+f"(d[1][3]),
+          "+f"(d[1][4]), "+f"(d[1][5]), "+f"(d[1][6]), "+f"(d[1][7]), "+f"(d[2][0]), "+f"(d[2][1]),
+          "+f"(d[2][2]), "+f"(d[2][3]), "+f"(d[2][4]), "+f"(d[2][5]), "+f"(d[2][6]), "+f"(d[2][7]),
+          "+f"(d[3][0]), "+f"(d[3][1]), "+f"(d[3][2]), "+f"(d[3][3]), "+f"(d[3][4]), "+f"(d[3][5]),
+          "+f"(d[3][6]), "+f"(d[3][7])
+        : "l"(desc_a), "l"(desc_b), "n"(int32_t(ScaleD)), "n"(int32_t(SA)),
+          "n"(int32_t(SB)), "n"(int32_t(TA)), "n"(int32_t(TB)));
+}
+
+
+template<int BM, int BK, int BN, int WGMMA_M, int WGMMA_N, int NumThreads> 
+
+__global__ void kernel1(int M, int N, int K, bf16* C, const CUtensorMap* tensorMapA, const CUtensorMap* tensorMapB) {
+    __shared__ alignas(128) bf16 sA[BM * BK];
+    __shared__ alignas(128) bf16 sB[BK * BN];
+
+    float d[WGMMA_N / 16][8];
+    static_assert(sizeof(d) * 128 == BM * BN * sizeof(float));
+
+    memset(d, 0, sizeof(d));
+
     
+}
