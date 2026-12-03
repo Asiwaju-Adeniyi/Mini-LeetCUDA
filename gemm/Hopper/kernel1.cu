@@ -1,4 +1,9 @@
 
+#include <cstdio>
+#include <cuda_runtime.h>
+#include <thrust/host_vector.h>
+#include <thrust/device_vector.h>
+#include <cuda_fp16.h>
 
 template<int BSS, int BCS> //BSD: Block Strided Shape, BCD: Block Contiguous Shape. 
 void tensorMapKernel(CUtensorMap dstTmapA, 
@@ -82,8 +87,8 @@ void tensorMapKernel(CUtensorMap dstTmapA,
 
 template<int SD, int SA, int SB, int TA, int TB>
 __device__ void wgmma64(float d[4][8], bf16* sA, bf16* sB) {
-    uint64_t desc_a = make_smem_desc(&sA[0]);
-    uint64_t desc_b = make_smem_desc(&sB[0]);
+    uint64_t desc_a = makeSmemDesc(&sA[0]);
+    uint64_t desc_b = makeSmemDesc(&sB[0]);
     asm volatile(
         "{\n"
         "wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16 "
@@ -108,14 +113,49 @@ __device__ void wgmma64(float d[4][8], bf16* sA, bf16* sB) {
 
 template<int BM, int BK, int BN, int WGMMA_M, int WGMMA_N, int NumThreads> 
 
-__global__ void kernel1(int M, int N, int K, bf16* C, const CUtensorMap* tensorMapA, const CUtensorMap* tensorMapB) {
+__global__ void kernel1(int M, int N, int K, bf16* C, const CUtensorMap* tMapA, const CUtensorMap* tMapB) {
     __shared__ alignas(128) bf16 sA[BM * BK];
     __shared__ alignas(128) bf16 sB[BK * BN];
 
     float d[WGMMA_N / 16][8];
     static_assert(sizeof(d) * 128 == BM * BN * sizeof(float));
 
+    const uint numKblock = K / BK; 
+    const uint numMblock = blockIdx.x / (N / blockDim.x); //Since BN == blockDim.x
+    const uint numNblock = blockIdx.x % (N / blockDim.x);
+
     memset(d, 0, sizeof(d));
 
-    
+    __shared__ barrier aBar;
+    __shared__ barrier bBar;
+
+    if (threadIdx.x == 0) {
+        init(&aBar, 128);
+        init(&bBar, 128);
+        cuda::device::experimental::fence_proxy_async_shared_cta();
+    }
+
+    __syncthreads();
+   
+
+    barrier::arrival_token tA, tB;
+
+    for (uint i = 0; i < numKblock; i++) {
+
+        if (threadIdx.x == 0) {
+            cuda::device::experimental::cp_async_bulk_tensor_2d_global_to_shared(&sA[0], tMapA, i * BK, numMblock * BM, aBar);
+            tA = cuda::device::barrier_arrive_tx(aBar, 1,, sizeof(sA));
+            cuda::device::experimental::cp_async_bulk_tensor_2d_global_to_shared(&sB[0], tMapA, i * BK, numMblock * BN, bBar);
+            tB = cuda::device::barrier_arrive_tx(aBar, 1,, sizeof(sB));
+        } else {
+            tA = aBar.arrive();
+            tB = bBar.arrive();
+        }
+        
+        aBar.wait(std::move(tokenA));
+        bBar.wait(std::move(tokenB));
+        __syncthreads();
+
+
+
 }
