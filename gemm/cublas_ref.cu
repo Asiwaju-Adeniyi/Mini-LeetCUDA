@@ -26,16 +26,7 @@
 #include <vector>
 
 #include "../common/cuda_utils.cuh"
-
-#define CUBLAS_CHECK(call)                                                  \
-    do {                                                                    \
-        cublasStatus_t status__ = (call);                                   \
-        if (status__ != CUBLAS_STATUS_SUCCESS) {                            \
-            std::fprintf(stderr, "cuBLAS error at %s:%d: %d\n", __FILE__,   \
-                         __LINE__, static_cast<int>(status__));             \
-            std::exit(EXIT_FAILURE);                                        \
-        }                                                                   \
-    } while (0)
+#include "cublas_ref.cuh"
 
 int main(int argc, char** argv) {
     bool hgemm_only = false;
@@ -126,10 +117,8 @@ int main(int argc, char** argv) {
 
     // --- HGEMM ---
     auto launch_hgemm = [&]() {
-        CUBLAS_CHECK(cublasGemmEx(
-            handle, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K, &alpha, d_b_half,
-            CUDA_R_16F, N, d_a_half, CUDA_R_16F, K, &beta, d_c_half,
-            CUDA_R_16F, N, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+        cublas_hgemm_ref(handle, CUBLAS_OP_N, CUBLAS_OP_N, N, M, K, d_b_half,
+                         N, d_a_half, K, d_c_half, N);
     };
 
     launch_hgemm();

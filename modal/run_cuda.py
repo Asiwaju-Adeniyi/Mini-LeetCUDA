@@ -262,6 +262,15 @@ KERNELS = [
         "mismatch_re": r"^mismatches:\s+(\d+)",
     },
     {
+        "id": "wgmma_kernel1",
+        "source": "gemm/Hopper/kernel1.cu",
+        "kernel": "kernel1",
+        "print_name": "kernel1",
+        "dtype": "f16",
+        "display": "Hopper WGMMA + TMA (64x64x64)",
+        "cuda_driver": True,
+    },
+    {
         "id": "cublas_sgemm",
         "source": "gemm/cublas_ref.cu",
         "kernel": None,
@@ -291,6 +300,7 @@ SUITES = {
     # conventions, hardcoded problem size), so they live out of "all".
     "cutlass": ["matmul_cute_v0", "tiled_mma"],
     "hopper": ["wgmma_sm90"],
+    "hopper_gemm": ["wgmma_kernel1", "cublas_hgemm"],
     "all": [
         "naive_f32",
         "naive_f16",
@@ -313,6 +323,7 @@ REPORTS_SUBDIR_BY_SUITE = {
     "all": "gemm",
     "cutlass": "cutlass",
     "hopper": "cutlass",
+    "hopper_gemm": "gemm",
 }
 
 
@@ -348,7 +359,14 @@ def _compile(job: dict, arch: str, build_dir: Path) -> Path:
         "-O3",
         "-lineinfo",
         "-std=c++17",
-        f"-arch={arch}",
+    ]
+    if arch == "sm_90a":
+        # -arch=sm_90a can still emit a compute_90 PTX target on some nvcc
+        # builds; spell out the virtual/code pair so wgmma is accepted.
+        cmd += ["-gencode", "arch=compute_90a,code=sm_90a"]
+    else:
+        cmd += [f"-arch={arch}"]
+    cmd += [
         "-Xptxas",
         "-v",
         "-I",
@@ -359,10 +377,13 @@ def _compile(job: dict, arch: str, build_dir: Path) -> Path:
     ]
     if "cublas" in source.read_text(errors="ignore"):
         cmd.append("-lcublas")
+    if job.get("cuda_driver"):
+        cmd.append("-lcuda")
     if job.get("cutlass"):
         cmd += ["-I", f"{CUTLASS_HOME}/include", "--expt-relaxed-constexpr"]
 
     print(f"\n=== compiling {job['source']} for {arch} ===")
+    print(" ".join(cmd))
     result = subprocess.run(cmd, capture_output=True, text=True)
     _print_result(result)
     if result.returncode != 0:
@@ -928,7 +949,7 @@ def _download_file(remote_name: str, local_dir: Path, subdir: str) -> Path:
 
 @app.local_entrypoint()
 def main(
-    suite: Literal["naive", "cublas", "cublas_hgemm", "cutlass", "hopper", "all"] = "naive",
+    suite: Literal["naive", "cublas", "cublas_hgemm", "cutlass", "hopper", "hopper_gemm", "all"] = "naive",
     gpu: Literal["a10", "a100", "h100", "h100a", "b200"] = "a10",
     mode: Literal["warmup", "profile", "both", "sweep", "ncu-sweep", "all"] = "both",
     size: int = 4096,
