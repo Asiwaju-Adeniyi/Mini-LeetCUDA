@@ -158,6 +158,7 @@ __global__ void kernel1(int M, int N, int K, bf16* C, const CUtensorMap* tMapA, 
     
 
        warpgroup_arrive();
+       #pragma unroll 
     for (uint k = 0; k < BK / WGMMA_K; k++) {
         wgmma64<1,1,1,0,0>(d, &sA[k * WGMMA_K], &sB[k * WGMMA_K]);
         }
@@ -166,5 +167,42 @@ __global__ void kernel1(int M, int N, int K, bf16* C, const CUtensorMap* tMapA, 
         warpgroup_wait<0>(); 
 
 
-    
+
+         uint warp = threadIdx.x / 32;
+         uint lane = threadIdx.x % 32;
+         
+
+
+int tid = threadIdx.x;
+int lane_id = tid % 32;
+int warp_id = tid / 32;
+
+bf16* block_C = C + num_block_n * BN * M
+                  + num_block_m * BM;
+
+for (int m_it = 0; m_it < BM / WGMMA_M; ++m_it) {
+    for (int n_it = 0; n_it < BN / WGMMA_N; ++n_it) {
+
+        for (int reg_id = 0; reg_id < WGMMA_N / 2; ++reg_id) {
+
+            int row = 16 * warp_id + lane_id / 4
+                    + ((reg_id / 2) % 2) * 8;
+
+            int col = (reg_id / 4) * 8
+                    + (lane_id % 4) * 2
+                    + (reg_id % 2);
+
+            int w = reg_id / 8;
+            int i = reg_id % 8;
+
+            int global_row = m_it * WGMMA_M + row;
+            int global_col = n_it * WGMMA_N + col;
+
+            block_C[global_col * M + global_row] =
+                __float2bfloat16(d[w][i]);
+        }
+    }
+}
+
+}  
 }
