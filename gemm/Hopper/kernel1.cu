@@ -145,7 +145,7 @@ __global__ void kernel1(int M, int N, int K, bf16* C, const CUtensorMap* tMapA, 
         if (threadIdx.x == 0) {
             cuda::device::experimental::cp_async_bulk_tensor_2d_global_to_shared(&sA[0], tMapA, i * BK, numMblock * BM, aBar);
             tA = cuda::device::barrier_arrive_tx(aBar, 1,, sizeof(sA));
-            cuda::device::experimental::cp_async_bulk_tensor_2d_global_to_shared(&sB[0], tMapA, i * BK, numMblock * BN, bBar);
+            cuda::device::experimental::cp_async_bulk_tensor_2d_global_to_shared(&sB[0], tMapA, i * BK, numNblock * BN, bBar);
             tB = cuda::device::barrier_arrive_tx(aBar, 1,, sizeof(sB));
         } else {
             tA = aBar.arrive();
@@ -155,7 +155,16 @@ __global__ void kernel1(int M, int N, int K, bf16* C, const CUtensorMap* tMapA, 
         aBar.wait(std::move(tokenA));
         bBar.wait(std::move(tokenB));
         __syncthreads();
+    
+
+       warpgroup_arrive();
+    for (uint k = 0; k < BK / WGMMA_K; k++) {
+        wgmma64<1,1,1,0,0>(d, &sA[k * WGMMA_K], &sB[k * WGMMA_K]);
+        }
+
+        warpgroup_commit_batch();
+        warpgroup_wait<0>(); 
 
 
-
+    
 }
