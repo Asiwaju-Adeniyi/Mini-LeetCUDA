@@ -11,6 +11,11 @@ Examples:
   # NCU-profile every GEMM kernel at 4096^3 (one timed launch each).
   modal run modal/run_cuda.py --suite all --mode ncu-sweep --size 4096 --gpu a10
 
+  # Nsight Systems timeline + Nsight Compute profile of one Hopper kernel,
+  # then download and open both reports in the local GUIs.
+  modal run modal/run_cuda.py --suite hopper_gemm --jobs wgmma_kernel1 \\
+      --mode both --size 4096 --gpu h100a --nsys --open-reports
+
   # Cutlass practice: benchmark/NCU-profile the Ampere v0 and explicit
   # TiledMMA matmuls on Hopper/Blackwell (plus the cuBLAS-at-2048 baseline).
   modal run modal/run_cuda.py --suite cutlass --mode both --gpu h100 --open-reports
@@ -44,6 +49,14 @@ REPORTS_SUBDIR = "gemm"
 # `-I /opt/cutlass/include` picks up cute/tensor.hpp.
 CUTLASS_TAG = "v4.8.1"  # commit 2c85f49, optimal codegen on CUDA 13.3
 CUTLASS_HOME = "/opt/cutlass"
+
+# Nsight Systems CLI, pinned to the same release as the local 2026.5.1 GUI.
+# The CUDA devel images ship no profiler, and the public CLI deb is the only
+# install path that does not need the machine-learning apt repo.
+NSYS_DEB = (
+    "https://developer.nvidia.com/downloads/assets/tools/secure/nsight-systems/"
+    "2026_5/nsightsystems-linux-cli-public-2026.5.1.161-3889610.deb"
+)
 
 # The kernels use 5 warmup launches and 50 timed launches.  In NCU we profile
 # the first timed launch, so launch-skip = 1 correctness launch + 5 warmups.
@@ -109,6 +122,14 @@ def make_cuda_image(tag: str) -> modal.Image:
                 f" && tar xzf /tmp/cutlass.tar.gz -C {CUTLASS_HOME}"
                 f" --strip-components=1"
                 f" && rm /tmp/cutlass.tar.gz"
+            ),
+            # nsys for the timeline profile; dpkg leaves deps unresolved on a
+            # bare image, so fall back to apt's dependency fixer once.
+            (
+                f"curl -fsSL '{NSYS_DEB}' -o /tmp/nsys.deb"
+                f" && {{ dpkg -i /tmp/nsys.deb"
+                f" || {{ apt-get update -qq && apt-get install -fy; }}; }}"
+                f" && rm -f /tmp/nsys.deb"
             ),
         )
         .add_local_dir(
@@ -430,6 +451,23 @@ def _version_of(cmd: list[str]) -> str:
     return output
 
 
+def _nsys_bin() -> str:
+    path = shutil.which("nsys")
+    if path:
+        return path
+    candidates = sorted(Path("/opt/nvidia").glob("nsight-systems*/*/bin/nsys"))
+    if not candidates:
+        raise RuntimeError("nsys not found in image")
+    return str(candidates[0])
+
+
+def _nsys_version() -> str:
+    try:
+        return _version_of([_nsys_bin(), "--version"])
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        return f"<unavailable: {exc}>"
+
+
 TIMING_RE = re.compile(
     r"^(\w+):\s+([\d.]+)\s+ms,\s+([\d.]+)\s+GFLOP/s\s*$", re.MULTILINE
 )
@@ -696,6 +734,98 @@ def _profile_job(
     return artifacts
 
 
+def _profile_nsys_job(
+    job: dict,
+    executable: Path,
+    size: int,
+    *,
+    run_id: str,
+    subdir: str,
+) -> list[str]:
+    nsys = _nsys_bin()
+    report_base = Path("/tmp") / f"{job['id']}_{size}_{run_id}"
+    report_file = report_base.with_suffix(".nsys-rep")
+    log_file = Path("/tmp") / f"{job['id']}_{size}_{run_id}_nsys.log"
+    stats_txt = Path("/tmp") / f"{job['id']}_{size}_{run_id}_nsys_stats.txt"
+
+    for path in (report_file, log_file, stats_txt):
+        path.unlink(missing_ok=True)
+
+    # Trace the whole run: the correctness launch, the reference GEMM, and the
+    # benchmark loop.  At 4096^3 that is tens of milliseconds of timeline and
+    # shows the launch gaps / syncs around the kernel, which NCU cannot.
+    cmd = [
+        nsys,
+        "profile",
+        "--force-overwrite=true",
+        "--trace",
+        "cuda,nvtx",
+        "-o",
+        str(report_base),
+        str(executable),
+        str(size),
+        *job.get("args", []),
+    ]
+
+    print(f"\n=== nsys {job['id']} at {size}^3 ===")
+    print(" ".join(cmd))
+    with log_file.open("w") as f:
+        result = subprocess.run(
+            cmd, stdout=f, stderr=subprocess.STDOUT, text=True, timeout=1800
+        )
+
+    log_text = log_file.read_text(errors="ignore")
+    print(log_text[-4000:])
+
+    if result.returncode != 0:
+        raise RuntimeError(f"nsys failed for {job['id']} at size {size}")
+    if not report_file.exists():
+        raise RuntimeError(f"nsys did not produce {report_file}; see {log_file}")
+
+    destination = Path(REPORTS_MOUNT) / subdir
+    destination.mkdir(parents=True, exist_ok=True)
+
+    artifacts = []
+    for path in (report_file, log_file):
+        target = destination / path.name
+        shutil.copy2(path, target)
+        artifacts.append(target.name)
+        print(f"Saved {target}")
+    report_volume.commit()
+
+    # Greppable text summary of the timeline alongside the binary report.
+    try:
+        stats = subprocess.run(
+            [
+                nsys,
+                "stats",
+                str(report_file),
+                "--report",
+                "cuda_gpu_kern_sum,cuda_api_sum",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        print(f"WARNING: nsys stats failed: {exc}", file=sys.stderr)
+    else:
+        if stats.returncode == 0 and stats.stdout.strip():
+            stats_txt.write_text(stats.stdout)
+            target = destination / stats_txt.name
+            shutil.copy2(stats_txt, target)
+            artifacts.append(target.name)
+            print(f"Saved {target}")
+            report_volume.commit()
+        else:
+            print(
+                f"WARNING: nsys stats failed:\n{stats.stderr[-2000:]}",
+                file=sys.stderr,
+            )
+
+    return artifacts
+
+
 def _write_metadata(
     *,
     run_id: str,
@@ -724,6 +854,7 @@ def _write_metadata(
         "device": device,
         "cuda": _version_of(["nvcc", "--version"]),
         "ncu": _version_of(["ncu", "--version"]),
+        "nsys": _nsys_version(),
     }
     destination = Path(REPORTS_MOUNT) / subdir
     destination.mkdir(parents=True, exist_ok=True)
@@ -807,6 +938,25 @@ def _impl(config: dict) -> dict:
         # briefly to ramp clocks before profiling.
         if config["gpu_warmup"]:
             record(jobs[0], config["size"], 0, "gpu_warmup")
+
+    # Timeline first: if NCU hits a driver/toolkit snag, the nsys report is
+    # already safe on the volume.
+    if config.get("nsys") and config["mode"] in (
+        "profile",
+        "both",
+        "ncu-sweep",
+        "all",
+    ):
+        for job in jobs:
+            artifacts.extend(
+                _profile_nsys_job(
+                    job,
+                    executables[job["id"]],
+                    job.get("bench_size", config["size"]),
+                    run_id=config["run_id"],
+                    subdir=subdir,
+                )
+            )
 
     if config["mode"] in ("profile", "both", "ncu-sweep", "all"):
         for job in jobs:
@@ -960,6 +1110,8 @@ def main(
     open_reports: bool = False,
     gpu_warmup: bool = True,
     ncu_toolkit13: bool = False,
+    jobs: str = "",
+    nsys: bool = False,
 ) -> None:
     size_list = [int(s) for s in sizes.split(",") if s.strip()]
     if not size_list:
@@ -970,10 +1122,21 @@ def main(
         size_list.append(size)
         size_list.sort()
 
+    job_ids = [j.strip() for j in jobs.split(",") if j.strip()]
+    if job_ids:
+        unknown = [j for j in job_ids if j not in KERNEL_BY_ID]
+        if unknown:
+            raise ValueError(
+                f"unknown job(s) {unknown}; "
+                f"choose from {sorted(KERNEL_BY_ID)}"
+            )
+    else:
+        job_ids = SUITES[suite]
+
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     config = {
         "run_id": run_id,
-        "jobs": SUITES[suite],
+        "jobs": job_ids,
         "suite": suite,
         "subdir": REPORTS_SUBDIR_BY_SUITE[suite],
         "gpu": gpu,
@@ -983,6 +1146,7 @@ def main(
         "reps": reps,
         "ncu_set": ncu_set,
         "gpu_warmup": gpu_warmup,
+        "nsys": nsys,
     }
 
     remote_by_gpu = {
@@ -1015,18 +1179,27 @@ def main(
     if result.get("bench_csv"):
         downloads.append(result["bench_csv"])
 
-    local_reports = []
+    ncu_reports = []
+    nsys_reports = []
     for name in downloads:
         path = _download_file(name, local_dir, subdir)
         if path.suffix == ".ncu-rep":
-            local_reports.append(path)
+            ncu_reports.append(path)
+        elif path.suffix == ".nsys-rep":
+            nsys_reports.append(path)
 
     print(f"\nDownloaded {len(downloads)} file(s) to {local_dir}")
 
     if open_reports:
-        for path in local_reports:
+        for path in ncu_reports:
             print(f"opening {path} in Nsight Compute")
             subprocess.run(
                 ["open", "-a", "NVIDIA Nsight Compute", str(path)],
+                check=False,
+            )
+        for path in nsys_reports:
+            print(f"opening {path} in Nsight Systems")
+            subprocess.run(
+                ["open", "-a", "NVIDIA Nsight Systems", str(path)],
                 check=False,
             )

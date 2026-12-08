@@ -96,9 +96,11 @@ modal run modal/run_cuda.py --suite all --mode sweep --gpu a10
 modal run modal/run_cuda.py --suite all --mode ncu-sweep --size 1024 --gpu a10
 ```
 
-Flags: `--suite naive|cublas|all`, `--mode warmup|profile|both|sweep|
-ncu-sweep|all`, `--size 4096`, `--sizes 128,256,…` (sweep), `--reps 3`,
-`--ncu-set basic|detailed|full`, `--open-reports` (macOS Nsight Compute GUI).
+Flags: `--suite naive|cublas|cutlass|hopper|hopper_gemm|all` or `--jobs
+<id,...>` to pick kernels, `--mode warmup|profile|both|sweep|ncu-sweep|all`,
+`--size 4096`, `--sizes 128,256,…` (sweep), `--reps 3`, `--ncu-set
+basic|detailed|full`, `--nsys` (also record an Nsight Systems timeline),
+`--open-reports` (opens both the `nsys` and `ncu` reports in the local GUIs).
 
 `ncu` reports, `_details.txt`/`_raw.csv` text exports, per-run metadata, and
 the rolling `bench_all.csv` all land in `modal/reports/<run_id>/` (downloaded

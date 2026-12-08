@@ -52,6 +52,17 @@ B200 implementations. The H100 cuBLAS HGEMM reference is also re-measured on
 the current CUDA 13.3.1 / `sm_90a` toolkit below; the historical H100 table
 stays on CUDA 12.4.0 so it remains comparable to its original run.
 
+**Peak denominators.** `% of peak` is achieved TFLOP/s divided by the dense,
+no-sparsity spec-sheet peak for the instruction path actually used. The Ampere
+SIMT kernels — including the fp16 variants, which use scalar FMA and never
+issue an MMA — use the FP32 CUDA-core peak: **31.2** TFLOP/s on A10, **66.9**
+on H100, and **80** on B200. Hopper and Blackwell tensor-core kernels use the
+dense FP16/BF16 tensor peak: **989.4** TFLOP/s on H100 and **2250** on B200.
+cuBLAS SGEMM uses the fp32 peak; cuBLAS HGEMM uses the fp16 tensor peak. These
+are boost-clock specs, so the measured-clock percentages are conservative.
+`% of cuBLAS` remains the measured baseline; `% of peak` is a second,
+analytical utilization check.
+
 **A10 (sm_86) — original baseline**
 
 *fp32 kernels*
@@ -64,6 +75,8 @@ stays on CUDA 12.4.0 so it remains comparable to its original run.
 | 1024 | 1556 | 2291 | 5761 | 8594 | 12723 |
 | 2048 | 1238 | 2020 | 4931 | **11789** | 16384 |
 | 4096 | 1270 | 1955 | 4815 | **11061** | 12555 |
+| **% of cuBLAS @ 4096³** | 10.1 | 15.6 | 38.4 | **88.1** | 100 |
+| **% of FP32 peak @ 4096³** | 4.1 | 6.3 | 15.4 | **35.5** | 40.2 |
 
 *fp16 storage, fp32 scalar accumulate (no tensor cores)*
 
@@ -75,14 +88,17 @@ stays on CUDA 12.4.0 so it remains comparable to its original run.
 | 1024 | 1639 | 2294 | 5628 | 10309 | 76151 |
 | 2048 | 1298 | 1951 | 5355 | **10841** | 83894 |
 | 4096 | 1238 | 1880 | 5153 | **10549** | 59370 |
+| **% of cuBLAS @ 4096³** | 2.1 | 3.2 | 8.7 | **17.8** | 100 |
+| **% of peak @ 4096³** | 4.0 | 6.0 | 16.5 | **33.8** | 23.7 (TC) |
 
 Jump straight to the headline: **the 2D-blocktiling f32 kernel reaches ~72% of
-cuBLAS SGEMM at 2048³ and ~88% at 4096³** — without tensor cores, without async
-copies, just tiling + register blocking + vectorized loads. The fp16 kernels
-tell the other half of the story: they are statistically the *same speed as
-their fp32 twins* (~11 vs ~11 TFLOP/s) while cuBLAS HGEMM rides tensor cores to
-~84 TFLOP/s. Half-precision storage costs nothing scalar-wise and buys nothing —
-until `mma` shows up.
+cuBLAS SGEMM at 2048³ and ~88% at 4096³**, which is ~38% and ~35.5% of the
+A10's 31.2 TFLOP/s FP32 peak — without tensor cores, without async copies, just
+tiling + register blocking + vectorized loads. The fp16 kernels tell the other
+half of the story: they are statistically the *same speed as their fp32 twins*
+(~11 vs ~11 TFLOP/s) while cuBLAS HGEMM rides tensor cores to ~84 TFLOP/s at
+2048³, itself only ~34% of the A10's 250 TFLOP/s tensor peak. Half-precision
+storage costs nothing scalar-wise and buys nothing — until `mma` shows up.
 
 **H100 (sm_90) — same SIMT ladder**
 
@@ -96,6 +112,8 @@ until `mma` shows up.
 | 1024 | 5102 | 9184 | 16244 | 12972 | 38192 |
 | 2048 | 5483 | 9323 | 15744 | **32668** | 50807 |
 | 4096 | 5430 | 9135 | 13644 | **33564** | 52137 |
+| **% of cuBLAS @ 4096³** | 10.4 | 17.5 | 26.2 | **64.4** | 100 |
+| **% of FP32 peak @ 4096³** | 8.1 | 13.7 | 20.4 | **50.2** | 77.9 |
 
 *fp16 storage, fp32 scalar accumulate (no tensor cores)*
 
@@ -107,6 +125,8 @@ until `mma` shows up.
 | 1024 | 4405 | 9583 | 13321 | 12458 | 228106 |
 | 2048 | 4617 | 9936 | 15508 | **29703** | 622228 |
 | 4096 | 4739 | 9641 | 15661 | **30443** | 700307 |
+| **% of cuBLAS @ 4096³** | 0.7 | 1.4 | 2.2 | **4.3** | 100 |
+| **% of peak @ 4096³** | 7.1 | 14.4 | 23.4 | **45.5** | 70.8 (TC) |
 
 **H100 (sm_90a, CUDA 13.3.1) — focused cuBLAS HGEMM reference**
 
@@ -115,15 +135,15 @@ shared `cublas_ref.cu` HGEMM baseline is also measured with the CUDA 13.3.1
 image and `sm_90a`, keeping the same `cublasGemmEx` fp16→fp32→fp16 call.
 Median of 5 reps, each with 5 warmup + 50 timed launches:
 
-| size | median | min | max | spread | SM clock |
-|---|---|---|---|---|---|
-| 2048 | 680.6 TFLOP/s | 674.6 | 684.4 | 1.44% | 1980 MHz |
-| 4096 | 762.7 TFLOP/s | 761.6 | 763.3 | 0.22% | 1980 MHz |
+| size | median | min | max | spread | SM clock | % of peak |
+|---|---|---|---|---|---|---|
+| 2048 | 680.6 TFLOP/s | 674.6 | 684.4 | 1.44% | 1980 MHz | 68.8% |
+| 4096 | 762.7 TFLOP/s | 761.6 | 763.3 | 0.22% | 1980 MHz | 77.1% |
 
 Both sizes report 0 mismatches. This focused run predates the patched-kernel
 sweep; the cuBLAS rows measured alongside kernel1 in that sweep give
-**745.0 TFLOP/s** at 4096³ (about 2% lower, within run-to-run variance).
-Reproduce with:
+**745.0 TFLOP/s** at 4096³ (about 2% lower, within run-to-run variance; 75.3%
+of peak). Reproduce with:
 
 ```bash
 modal run modal/run_cuda.py --suite cublas_hgemm --mode sweep \
@@ -140,24 +160,24 @@ harness rounds random inputs to bf16, mirrors the exact same values into fp16
 for cuBLAS, and compares every output element. Median of 5 reps, each with
 5 warmup + 50 timed launches:
 
-| size | kernel1 ms | kernel1 TFLOP/s | cuBLAS HGEMM ms | cuBLAS HGEMM TFLOP/s | kernel1 % of cuBLAS |
-|---|---|---|---|---|---|
-| 128 | 0.0040 | 0.97 | 0.0070 | 0.58 | 166% |
-| 256 | 0.0050 | 6.29 | 0.0070 | 4.53 | 139% |
-| 512 | 0.0080 | 34.99 | 0.0070 | 39.55 | 88% |
-| 1024 | 0.0150 | 146.32 | 0.0070 | 296.50 | 49% |
-| 2048 | 0.0620 | 277.93 | 0.0250 | 680.96 | 41% |
-| 4096 | 0.4940 | **278.17** | 0.1840 | 744.96 | 37% |
+| size | kernel1 ms | kernel1 TFLOP/s | cuBLAS HGEMM ms | cuBLAS HGEMM TFLOP/s | kernel1 % of cuBLAS | kernel1 % of peak |
+|---|---|---|---|---|---|---|
+| 128 | 0.0040 | 0.97 | 0.0070 | 0.58 | 166% | 0.1% |
+| 256 | 0.0050 | 6.29 | 0.0070 | 4.53 | 139% | 0.6% |
+| 512 | 0.0080 | 34.99 | 0.0070 | 39.55 | 88% | 3.5% |
+| 1024 | 0.0150 | 146.32 | 0.0070 | 296.50 | 49% | 14.8% |
+| 2048 | 0.0620 | 277.93 | 0.0250 | 680.96 | 41% | 28.1% |
+| 4096 | 0.4940 | **278.17** | 0.1840 | 744.96 | 37.3% | **28.1%** |
 
-At 4096³ kernel1 reaches **278.2 TFLOP/s**, 37% of cuBLAS HGEMM and roughly
-28% of the H100 bf16 tensor-core peak. The limiter is the tile and the
-single-stage pipeline: one 64×64 accumulator per CTA gives each loaded A/B
-element only 64 reuses, and the K loop cannot overlap the next TMA fill with
-the current WGMMA batch. At 128–256 the kernel appears to beat cuBLAS, but
-those rows are only 4–5 µs long and mostly measure launch latency; the
-meaningful crossover is between 256³ and 512³. The next rungs are larger
-128×128 tiles with four warpgroups, a deeper TMA pipeline, and warp
-specialization. Reproduce with:
+At 4096³ kernel1 reaches **278.2 TFLOP/s**, 37.3% of cuBLAS HGEMM and 28.1% of
+the 989.4 TFLOP/s dense BF16 tensor-core peak; cuBLAS itself reaches 75.3% of
+that peak. The limiter is the tile and the single-stage pipeline: one 64×64
+accumulator per CTA gives each loaded A/B element only 64 reuses, and the K loop
+cannot overlap the next TMA fill with the current WGMMA batch. At 128–256 the
+kernel appears to beat cuBLAS, but those rows are only 4–5 µs long and mostly
+measure launch latency; the meaningful crossover is between 256³ and 512³. The
+next rungs are larger 128×128 tiles with four warpgroups, a deeper TMA pipeline,
+and warp specialization. Reproduce with:
 
 ```bash
 modal run modal/run_cuda.py --suite hopper_gemm --mode sweep \
@@ -176,6 +196,8 @@ modal run modal/run_cuda.py --suite hopper_gemm --mode sweep \
 | 1024 | 5568 | 10384 | 15140 | 13219 | 47579 |
 | 2048 | 6030 | 10668 | 17794 | **35293** | 55861 |
 | 4096 | 6166 | 10568 | 14810 | **36327** | 63561 |
+| **% of cuBLAS @ 4096³** | 9.7 | 16.6 | 23.3 | **57.1** | 100 |
+| **% of FP32 peak @ 4096³** | 7.7 | 13.2 | 18.5 | **45.4** | 79.5 |
 
 *fp16 storage, fp32 scalar accumulate (no tensor cores)*
 
@@ -187,16 +209,21 @@ modal run modal/run_cuda.py --suite hopper_gemm --mode sweep \
 | 1024 | 4789 | 10890 | 12512 | 12232 | 302265 |
 | 2048 | 4920 | 11267 | 17184 | **25301** | 1185774 |
 | 4096 | 5136 | 11445 | 18194 | **27694** | 1482885 |
+| **% of cuBLAS @ 4096³** | 0.3 | 0.8 | 1.2 | **1.9** | 100 |
+| **% of peak @ 4096³** | 6.4 | 14.3 | 22.7 | **34.6** | 65.9 (TC) |
 
 **Cross-generation takeaway**
 
 At 4096³, the 2D-blocktiling f32 kernel goes from 11.1 TFLOP/s on A10 to
 33.6 TFLOP/s on H100 and 36.3 TFLOP/s on B200. That is real scaling, but cuBLAS
 SGEMM climbs from 12.6 to 52.1 to 63.6 TFLOP/s over the same three GPUs, so the
-hand-written kernel's share falls from **88% → 64% → 57%**. The fp16 story is
-starker: the 2D kernel stays at 10.5 → 30.4 → 27.7 TFLOP/s while cuBLAS HGEMM
-uses tensor cores to reach 59.4 → 700.3 → 1482.9 TFLOP/s, leaving the SIMT
-kernel at **18% → 4.3% → 1.9%** of the reference. The Ampere ladder is a memory/
+hand-written kernel's share falls from **88% → 64% → 57%** of cuBLAS, or
+**35.5% → 50.2% → 45.4%** of the FP32 peak. The fp16 story is starker: the 2D
+kernel stays at 10.5 → 30.4 → 27.7 TFLOP/s while cuBLAS HGEMM uses tensor cores
+to reach 59.4 → 700.3 → 1482.9 TFLOP/s, leaving the SIMT kernel at
+**18% → 4.3% → 1.9%** of the reference. Against the FP32 SIMT peak those f16
+kernels are **33.8% → 45.5% → 34.6%**, while cuBLAS HGEMM itself is
+**23.7% → 70.8% → 65.9%** of the tensor peak. The Ampere ladder is a memory/
 instruction-level exercise; the H100 and B200 tracks exist to replace that
 scalar-FMA path with WGMMA and UMMA/Tensor Memory.
 
@@ -326,6 +353,7 @@ kernel per size, exported as both `.ncu-rep` (GUI) and `_details.txt` /
 | Timing | 5 warmup + 50 timed launches per rep, 3 reps, median | same harness | same harness |
 | Correctness | sampled compare against a CPU reference; 0 mismatches at every size | same | same |
 | cuBLAS | `cublasSgemm` (default FP32, no TF32) and `cublasGemmEx` fp16→fp32→fp16 tensor-op | same calls | same calls |
+| Peak (dense) | 31.2 FP32 / 250 FP16 TC | 66.9 FP32 / 989.4 BF16 TC | 80 FP32 / 2250 BF16 TC |
 | NCU | `--launch-skip 6`, `--launch-count 1`, `--set full`, `--clock-control none` | not profiled | not profiled |
 
 The `h100` column above is the historical CUDA 12.4.0 convention. The Hopper
@@ -367,13 +395,13 @@ single-warpgroup WGMMA GEMM:
   accumulators per thread.
 - the epilogue maps the WGMMA accumulator fragment directly to row-major C.
 
-At 4096³ it runs at **278.2 TFLOP/s**, 37% of cuBLAS HGEMM and about 28% of the
-H100 bf16 tensor-core peak. The 64×64 tile and single-stage pipeline are the
-main limiters: each loaded A/B element is reused only 64 times, and one
-warpgroup cannot keep all four tensor cores saturated while it waits for the
-next TMA fill. The next rungs are a 128×128×64 tile with four warpgroups, a
+At 4096³ it runs at **278.2 TFLOP/s**, 37.3% of cuBLAS HGEMM and 28.1% of the
+989.4 TFLOP/s dense BF16 tensor-core peak. The 64×64 tile and single-stage
+pipeline are the main limiters: each loaded A/B element is reused only 64 times,
+and one warpgroup cannot keep all four tensor cores saturated while it waits for
+the next TMA fill. The next rungs are a 128×128×64 tile with four warpgroups, a
 deeper TMA pipeline, and warp specialization. The cuBLAS HGEMM reference
-measured in the same sweeps is **745.0 TFLOP/s** at 4096³.
+measured in the same sweeps is **745.0 TFLOP/s** at 4096³, 75.3% of peak.
 
 ```bash
 modal run modal/run_cuda.py --suite hopper_gemm --mode sweep \

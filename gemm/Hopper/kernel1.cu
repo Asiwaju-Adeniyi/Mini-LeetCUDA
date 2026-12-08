@@ -4,9 +4,7 @@
 //   A  : M x K row-major, K contiguous
 //   B  : N x K row-major, K contiguous   (i.e. B^T of the usual K x N GEMM)
 //   C  : M x N row-major
-//
 //   C[m, n] = sum_k A[m, k] * B[n, k]
-//
 // Usage:
 //   ./kernel1                 -> 1024^3
 //   ./kernel1 4096            -> 4096^3
