@@ -1,0 +1,8 @@
+kernel1 mismatches: 0
+kernel1 max_abs_diff: 4 max_rel_diff: 0.00389105
+kernel1: 0.483 ms, 284616.25 GFLOP/s
+Collecting data...
+Generating '/tmp/nsys-root/nsys-report-4d45.qdstrm'
+[1/1] [0%                          ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [0%                          ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [1%                          ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [2%                          ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [5%                          ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [6%                          ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [8%                          ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [==19%                       ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [==20%                       ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [======================90%   ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [=======================96%  ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [========================98% ] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [========================100%] wgmma_kernel1_4096_20261208T142755Z.nsys-rep[1/1] [========================100%] wgmma_kernel1_4096_20261208T142755Z.nsys-rep
+Generated:
+	/tmp/wgmma_kernel1_4096_20261208T142755Z.nsys-rep

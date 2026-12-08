@@ -1,0 +1,35 @@
+{
+  "run_id": "20261208T142755Z",
+  "timestamp_utc": "2026-12-08T14:28:33.348224+00:00",
+  "gpu": "H100!",
+  "arch": "sm_90a",
+  "suite": "hopper_gemm",
+  "jobs": [
+    "wgmma_kernel1",
+    "cublas_hgemm"
+  ],
+  "sizes": [
+    128,
+    256,
+    512,
+    1024,
+    2048,
+    4096
+  ],
+  "reps": 3,
+  "warmup_launches": 5,
+  "timed_launches": 50,
+  "ncu_set": "full",
+  "device": {
+    "device": "NVIDIA H100 80GB HBM3",
+    "driver_version": "620.70.06",
+    "clock_sm_mhz": "345",
+    "clock_mem_mhz": "2619",
+    "temp_c": "36.62",
+    "power_w": "72.36",
+    "util_pct": "0"
+  },
+  "cuda": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Tue_Jun_09_02:43:40_PM_PDT_2026\nCuda compilation tools, release 13.3, V13.3.73\nBuild cuda_13.3.r13.3/compiler.38244171_0",
+  "ncu": "NVIDIA (R) Nsight Compute Command Line Profiler\nCopyright (c) 2018-2026 NVIDIA Corporation\nVersion 2026.2.1.0 (build 38283040) (public-release)",
+  "nsys": "NVIDIA Nsight Systems version 2026.5.1.161-265138896106v0"
+}

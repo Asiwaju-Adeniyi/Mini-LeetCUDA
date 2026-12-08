@@ -1,4 +1,4 @@
-# GEMM: Ampere → Hopper → Blackwell
+# GEMM: Ampere, Hopper, Blackwell
 
 This is the repo's standalone CUDA C++ GEMM track, organized by target
 architecture. `Ampere/` holds the original SIMT optimization ladder; the same

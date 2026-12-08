@@ -1,0 +1,11 @@
+==WARNING== Note: Running with unmodified GPU clocks. If not controlled otherwise, profiling results may be inconsistent.
+==PROF== Connected to process 149 (/tmp/minileetcuda_build/wgmma_kernel1)
+==WARNING== Unable to access the following 6 metrics: ctc__rx_bytes_data_user.sum, ctc__rx_bytes_data_user.sum.pct_of_peak_sustained_elapsed, ctc__rx_bytes_data_user.sum.per_second, ctc__tx_bytes_data_user.sum, ctc__tx_bytes_data_user.sum.pct_of_peak_sustained_elapsed, ctc__tx_bytes_data_user.sum.per_second.
+
+
+==PROF== Profiling "kernel1": 0%....50%....100% - 40 passes
+kernel1 mismatches: 0
+kernel1 max_abs_diff: 4 max_rel_diff: 0.00389105
+kernel1: 139.212 ms, 987.26 GFLOP/s
+==PROF== Disconnected from process 149
+==PROF== Report: /tmp/wgmma_kernel1_4096_20261208T141423Z.ncu-rep

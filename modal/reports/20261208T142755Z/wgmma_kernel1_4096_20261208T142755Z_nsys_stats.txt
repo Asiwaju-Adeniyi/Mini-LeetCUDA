@@ -1,0 +1,44 @@
+Generating SQLite file /tmp/wgmma_kernel1_4096_20261208T142755Z.sqlite from /tmp/wgmma_kernel1_4096_20261208T142755Z.nsys-rep
+Processing [/tmp/wgmma_kernel1_4096_20261208T142755Z.sqlite] with [/opt/nvidia/nsight-systems-cli/2026.5.1/target-linux-x64/reports/cuda_gpu_kern_sum.py]... 
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances  Avg (ns)  Med (ns)  Min (ns)  Max (ns)  StdDev (ns)                                                  Name                                                
+ --------  ---------------  ---------  --------  --------  --------  --------  -----------  ----------------------------------------------------------------------------------------------------
+     99.4         26944077         56  481144.2  481885.5    464670    494142       5836.0  void kernel1<(int)64, (int)64, (int)64, (int)64, (int)64, (int)128>(int, int, int, __nv_bfloat16 *,…
+      0.6           172575          1  172575.0  172575.0    172575    172575          0.0  nvjet_sm90_hsh_128x256_64x4_2x1_v_bz_coopA_TNN                                                      
+
+Processing [/tmp/wgmma_kernel1_4096_20261208T142755Z.sqlite] with [/opt/nvidia/nsight-systems-cli/2026.5.1/target-linux-x64/reports/cuda_api_sum.py]... 
+
+ ** CUDA API Summary (cuda_api_sum):
+
+ Time (%)  Total Time (ns)  Num Calls   Avg (ns)    Med (ns)   Min (ns)  Max (ns)   StdDev (ns)                    Name                   
+ --------  ---------------  ---------  ----------  ----------  --------  ---------  -----------  -----------------------------------------
+     77.8        429103190          9  47678132.2    133287.0      6505  399942921  132324018.1  cudaMalloc                               
+     12.9         71164346         16   4447771.6   4313235.0     41579    9164176    2908827.5  cuLibraryLoadData                        
+      4.3         23916024          1  23916024.0  23916024.0  23916024   23916024          0.0  cudaEventSynchronize                     
+      4.0         22060365          6   3676727.5   3769449.0   3177413    3942519     297228.0  cudaMemcpy                               
+      0.5          3013812          7    430544.6      5343.0      2205    2381887     878077.3  cudaDeviceSynchronize                    
+      0.2          1023999         10    102399.9     93575.5     19028     282287      71907.6  cudaFree                                 
+      0.1           707420         56     12632.5      4095.0      3233     438865      58234.2  cudaLaunchKernel                         
+      0.0           222489        880       252.8       203.0       123      12926        467.2  cuGetProcAddress_v2                      
+      0.0           121910          2     60955.0     60955.0       783     121127      85096.1  cuKernelSetAttribute                     
+      0.0            66973          1     66973.0     66973.0     66973      66973          0.0  cudaMemsetAsync                          
+      0.0            44774         16      2798.4      1332.0       394      10082       3161.2  cuLibraryGetKernel                       
+      0.0            28562          1     28562.0     28562.0     28562      28562          0.0  cuLaunchKernelEx                         
+      0.0            21234          3      7078.0      8194.0      2567      10473       4069.4  cudaEventRecord                          
+      0.0            20390         18      1132.8       400.0       322      11645       2643.2  cudaEventCreateWithFlags                 
+      0.0            20276          4      5069.0      5167.5      4273       5668        581.4  cuInit                                   
+      0.0            16410          3      5470.0      4480.0       912      11018       5125.2  cuStreamGetGreenCtx                      
+      0.0            13126         20       656.3       458.0       286       2060        491.4  cudaEventDestroy                         
+      0.0            12907          1     12907.0     12907.0     12907      12907          0.0  cudaEventQuery                           
+      0.0            11529         14       823.5       576.0       558       2809        630.6  cudaOccupancyMaxActiveClusters           
+      0.0            10565          3      3521.7       200.0       186      10179       5765.4  cuModuleGetLoadingMode                   
+      0.0             9276         56       165.6       113.5       107       2623        335.3  cuKernelGetName                          
+      0.0             8891          2      4445.5      4445.5      1227       7664       4551.6  cudaEventCreate                          
+      0.0             5143          2      2571.5      2571.5       240       4903       3297.2  cuTensorMapEncodeTiled                   
+      0.0             4634          3      1544.7       830.0       622       3182       1421.8  cudaGetDriverEntryPointByVersion         
+      0.0             3352          1      3352.0      3352.0      3352       3352          0.0  cudaOccupancyAvailableDynamicSMemPerBlock
+      0.0             2099          5       419.8       151.0       132       1326        515.4  cuStreamGetCaptureInfo_v2                
+      0.0             1049          2       524.5       524.5       207        842        449.0  cuKernelGetAttribute                     
+

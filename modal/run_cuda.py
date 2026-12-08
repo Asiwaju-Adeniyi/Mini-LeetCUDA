@@ -1178,6 +1178,7 @@ def main(
     downloads = list(result.get("artifacts", []))
     if result.get("bench_csv"):
         downloads.append(result["bench_csv"])
+    downloads.append(f"metadata_{run_id}.json")
 
     ncu_reports = []
     nsys_reports = []

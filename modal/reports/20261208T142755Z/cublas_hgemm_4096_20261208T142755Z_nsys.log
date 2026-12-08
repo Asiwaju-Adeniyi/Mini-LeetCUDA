@@ -1,0 +1,7 @@
+cublas_hgemm mismatches: 0
+cublas_hgemm: 0.180 ms, 762432.91 GFLOP/s
+Collecting data...
+Generating '/tmp/nsys-root/nsys-report-8164.qdstrm'
+[1/1] [0%                          ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [0%                          ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [1%                          ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [2%                          ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [5%                          ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [6%                          ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [7%                          ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [==19%                       ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [==20%                       ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [======================91%   ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [=======================96%  ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [========================98% ] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [========================100%] cublas_hgemm_4096_20261208T142755Z.nsys-rep[1/1] [========================100%] cublas_hgemm_4096_20261208T142755Z.nsys-rep
+Generated:
+	/tmp/cublas_hgemm_4096_20261208T142755Z.nsys-rep
