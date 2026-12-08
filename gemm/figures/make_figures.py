@@ -10,6 +10,10 @@ script filters by ``arch`` before taking medians:
   * ``sm_86`` rows  -> the Ampere SIMT ladder on A10 (three figures)
   * ``sm_90a`` rows -> the Hopper WGMMA + TMA track (two figures)
 
+Hopper points use the latest run per (kernel, size), so a sweep split across
+several runs and older kernel revisions do not get mixed. The Ampere ladder
+still pools every ``sm_86`` row for its medians.
+
 Defaults to the Oct 27 2026 A10 sweep.  Passing a newer report that contains
 both A10 and H100a rows regenerates all five figures at once.
 
@@ -77,14 +81,30 @@ STYLE = {
 FIG_KWARGS = dict(figsize=(7.5, 4.5), dpi=150)
 
 
-def load_medians(csv_path: Path, arch: str) -> dict[tuple[str, int], float]:
-    """Median GFLOP/s per (kernel, size) for one architecture."""
+def load_medians(
+    csv_path: Path, arch: str, *, newest_per_key: bool = False
+) -> dict[tuple[str, int], float]:
+    """Median GFLOP/s per (kernel, size) for one architecture.
+
+    With ``newest_per_key`` only the latest run_id for each (kernel, size)
+    contributes. Hopper sweeps are often split across several apps (one size
+    per run), and the accumulated CSV also holds older kernel revisions;
+    taking the latest run per point keeps those revisions from being mixed.
+    """
     grouped: dict[tuple[str, int], list[float]] = {}
+    newest: dict[tuple[str, int], str] = {}
     with csv_path.open() as f:
         for row in csv.DictReader(f):
             if row.get("arch") != arch:
                 continue
             key = (row["kernel"], int(row["size"]))
+            run = row["run_id"]
+            if newest_per_key:
+                if run < newest.get(key, ""):
+                    continue
+                if run > newest.get(key, ""):
+                    newest[key] = run
+                    grouped[key] = []
             grouped.setdefault(key, []).append(float(row["gflops"]))
     return {k: statistics.median(v) for k, v in grouped.items()}
 
@@ -214,7 +234,7 @@ def hopper_ratio_chart(medians, path: Path) -> None:
 def main() -> None:
     csv_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_CSV
     ampere = load_medians(csv_path, "sm_86")
-    hopper = load_medians(csv_path, "sm_90a")
+    hopper = load_medians(csv_path, "sm_90a", newest_per_key=True)
 
     written = []
     if ampere:

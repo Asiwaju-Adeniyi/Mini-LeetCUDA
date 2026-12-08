@@ -302,8 +302,9 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaMemcpy(d_b_half, h_b_half.data(),
                           b_elems * sizeof(__half), cudaMemcpyHostToDevice));
 
-    auto [tmap_a, tmap_b] =
-        createAllocateTensorMap<64, 64>(d_a, d_b, M, N, K);
+    auto tmaps = createAllocateTensorMap<64, 64>(d_a, d_b, M, N, K);
+    const CUtensorMap& tmap_a = tmaps.first;
+    const CUtensorMap& tmap_b = tmaps.second;
 
     const dim3 block(128);
     const dim3 grid((N / 64) * (M / 64));
