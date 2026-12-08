@@ -7,7 +7,7 @@ generic kernels are also run on H100 and B200 for a cross-generation comparison.
 reserved for the UMMA/Tensor Memory track. All benchmark tables, NCU notes, and
 reproduction commands stay in this README.
 
-### NOTE: All Kernels Are Handwritten For Learning Purposes. Claude/DeepSeek Helped With Benchmarking.
+## NOTE: All Kernels Are Handwritten For Learning Purposes while other stuff like host harnesses, benchmark codes, README, etc. are written (and will be written) by agents.
 
 ## Layout
 
