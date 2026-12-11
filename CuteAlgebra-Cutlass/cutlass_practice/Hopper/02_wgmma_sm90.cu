@@ -9,13 +9,12 @@
 #include <cutlass/arch/barrier.h>
 
 using namespace cute;
-
-//Writing out the TMA code in the Host before using it in the kernel. 
-// Note: The TMA is an async proxy; and therefore requires a barrier to understand what a generic proxy does. 
+//Writing out the TMA Store code in the Host before using it in the kernel. 
+// Note: The TMA is an async proxy; and therefore requires a barrier to balance it with what other generic proxies are doing. 
 
 template<typename T, typename I, int BM, int BN, int BK> 
 
-void host_TMA(T* A, T* B, I M, I N, I K) {
+void host_TMA_load(T* A, T* B, I M, I N, I K) {
 
     //global memory tensor object creation
     auto gLayoutA = make_layout(make_shape(M, K), LayoutRight{});
@@ -35,7 +34,8 @@ void host_TMA(T* A, T* B, I M, I N, I K) {
 
     //call the function
 
-    kernel_TMA<T, BM, BN, BK> <<<dim3{M/BM, N/BN, 1}, 1>>>(tmaLoadA, tmaLoadB, gTensorA, gTensorB, sLayoutA, sLayoutB);
+    kernel_TMA_load<T, BM, BN, BK> 
+    <<<dim3{M/BM, N/BN, 1}, 1>>>(tmaLoadA, tmaLoadB, gTensorA, gTensorB, sLayoutA, sLayoutB);
 }
 
 
@@ -43,7 +43,7 @@ void host_TMA(T* A, T* B, I M, I N, I K) {
 
 template<typename T, int mBlock, int nBlock, int kBlock, class TmaLoadA, class TmaLoadB, typename gmemTensor> 
 
-__global__ void kernel_TMA(__grid_constant__ const TmaLoadA tmaLoadA, __grid_constant__ const TmaLoadB tmaLoadB, 
+__global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __grid_constant__ const TmaLoadB tmaLoadB, 
     gmemTensor gmem_tensorA, gmemTensor gmem_tensorB) {
 
     __shared__ T smemBufferA[mBlock * kBlock];
@@ -88,13 +88,36 @@ __global__ void kernel_TMA(__grid_constant__ const TmaLoadA tmaLoadA, __grid_con
       copy(tmaLoadB.with(tma_mbarrier), 
       expLoadPerCTA.partition_S(gmemTensorCoordCta_B), expLoadPerCTA.partition_D(smemTensorB))
 
-}
-
+  }
      __syncthreads();
 
      wait_barrier(tma_mbarrier, 0); //expected phase bit change at completion. 
-
-
 }
 
+
+//Just as in TMA Load, we do the same for the TMA store. 
+
+template<typename T, typename, I int BM, int BN>
+
+void host_TMA_store(*T A, T* B, I M, I N) {
+
+  //global memory tensor declarations for A 
+  auto gmemLayoutA = make_layout(make_shape(M, N), LayoutRight{});
+  auto gmemTensorA = make_tensor(make_gmem_ptr(A), gmemLayoutA);
+  auto gmemLayoutA = make_layout(make_shape(N, K), layoutRight{});
+  auto gmemTensorA = make_tensor(make_gmem_ptr(B), gmemLayoutA);
+
+  //global memory layout declarations for B 
+  auto smemLayoutA = make_layout(make_shape(BM, BN), LayoutRight{});
+  auto smemLayoutB = make_layout(make_shape(BN, BK), LayoutRight{});
+
+  //build TMA store copy object 
+  auto tmaStore = make_tma_copy(SM90_TMA_store{}, gmemTensorA, gmemTensorB, smemLayoutA, smemLayoutB);
+  
+
+  call kernel
+
+  kernel_TMA_store<BM, BN><<<dim3{}
+
+}
 
