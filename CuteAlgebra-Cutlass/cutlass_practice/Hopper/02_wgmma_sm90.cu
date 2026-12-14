@@ -123,3 +123,10 @@ void host_TMA_store(*T A, T* B, I M, I N) {
 
 
 
+template <typename T, int BM, int BN, int BK, class TmaStoreA, class TmaStoreB, class gmemTensor> 
+
+__global__ void kernel_TMA_Store(__grid_constant__ const tmaLoadA, __grid_constant__ const tmaLoadB, gmemTensor gmem_tensorA,
+gmemTensor gmem_tensorB) {
+  __shared__ void sA[BM * BK];
+  __shared__ void sB[BN * BK];
+}
