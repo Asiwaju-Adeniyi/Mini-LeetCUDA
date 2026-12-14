@@ -115,9 +115,11 @@ void host_TMA_store(*T A, T* B, I M, I N) {
   auto tmaStore = make_tma_copy(SM90_TMA_store{}, gmemTensorA, gmemTensorB, smemLayoutA, smemLayoutB);
   
 
-  call kernel
+  //call kernel
 
-  kernel_TMA_store<BM, BN><<<dim3{}
+  kernel_TMA_store<BM, BN><<<dim3{M/BM, N/BN, 1}, dim3{BM, 1, 1}>>>(tmaStore, gTensorA, gTensorB);
 
 }
+
+
 
