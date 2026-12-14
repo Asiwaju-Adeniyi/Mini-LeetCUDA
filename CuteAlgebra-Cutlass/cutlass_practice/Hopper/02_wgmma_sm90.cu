@@ -83,10 +83,10 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
      auto loadSliceB = tmaLoadB.get_slice(0);
       
       copy(tmaLoadA.with(tma_mbarrier), 
-      expLoadPerCTA.partition_S(gmemTensorCoordCta_A), expLoadPerCTA.partition_D(smemTensorA));
+      loadSliceA.partition_S(gmemTensorCoordCta_A), loadSliceA.partition_D(smemTensorA));
 
       copy(tmaLoadB.with(tma_mbarrier), 
-      expLoadPerCTA.partition_S(gmemTensorCoordCta_B), expLoadPerCTA.partition_D(smemTensorB))
+      loadSliceB.partition_S(gmemTensorCoordCta_B), loadSliceB.partition_D(smemTensorB))
 
   }
      __syncthreads();
