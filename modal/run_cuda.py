@@ -292,6 +292,15 @@ KERNELS = [
         "cuda_driver": True,
     },
     {
+        "id": "wgmma_kernel2",
+        "source": "gemm/Hopper/kernel2.cu",
+        "kernel": "kernel2",
+        "print_name": "kernel2",
+        "dtype": "f16",
+        "display": "Hopper WGMMA + TMA (128x128x64, m64n128)",
+        "cuda_driver": True,
+    },
+    {
         "id": "cublas_sgemm",
         "source": "gemm/cublas_ref.cu",
         "kernel": None,

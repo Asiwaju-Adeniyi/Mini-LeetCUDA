@@ -1,3 +1,14 @@
+// Hopper Kernels follow almost the same pattern: 
+// Define descriptors matching TMA's understanding of the shared memory state space. 
+// Load memory from the HBM into the shared memory using the defined TMA. 
+// Define WGMMA-primitive as laid out by Nvidia where M and K are bound to 64 and 16 respectively. But N ranges from 8=256. 
+// Set up barriers. Why? This allows the hardware to synchronize asynchronous operations going on like a thread triggering the TMA load. 
+// The barrier allows all threads to wait for that one thread before they continue. 
+// Then we have the fence, which is some sort of an informant. It balances the async and generic proxies in knowing what both are doing hence preventing write/read errors. 
+// We then call the WGMMA primitive, with its accompanying fence, waitgroup, and commit instructions. 
+// Then the epilogue. 
+
+
 // Hopper GEMM: TMA loads + WGMMA (m64n64k16), one warpgroup, 64x64x64 tiles.
 //
 // Layout contract:
