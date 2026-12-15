@@ -59,7 +59,8 @@ AMPERE_SERIES = {
 }
 
 HOPPER_SERIES = [
-    ("wgmma_kernel1", "kernel1: TMA + WGMMA (64x64x64)"),
+    ("wgmma_kernel1", "kernel1: TMA + WGMMA (64x64, 1 WG)"),
+    ("wgmma_kernel2", "kernel2: TMA + WGMMA (128x128, 2 WG)"),
     ("cublas_hgemm", "cuBLAS HGEMM"),
 ]
 
@@ -72,8 +73,11 @@ STYLE = {
     "cuBLAS HGEMM (tensor cores)": dict(
         color="tab:red", ls="--", marker="*", lw=2
     ),
-    "kernel1: TMA + WGMMA (64x64x64)": dict(
+    "kernel1: TMA + WGMMA (64x64, 1 WG)": dict(
         color="tab:blue", marker="o", lw=2
+    ),
+    "kernel2: TMA + WGMMA (128x128, 2 WG)": dict(
+        color="tab:green", marker="s", lw=2
     ),
     "cuBLAS HGEMM": dict(color="tab:red", ls="--", marker="*", lw=2),
 }
@@ -211,12 +215,18 @@ def hopper_gflops_chart(medians, path: Path) -> None:
 
 def hopper_ratio_chart(medians, path: Path) -> None:
     fig, ax = plt.subplots(**FIG_KWARGS)
-    hand, ref = "wgmma_kernel1", "cublas_hgemm"
-    sizes = [
-        s for s in SIZES if (hand, s) in medians and (ref, s) in medians
-    ]
-    ratios = [100 * medians[(hand, s)] / medians[(ref, s)] for s in sizes]
-    ax.plot(sizes, ratios, marker="o", color="tab:blue", lw=2)
+    ref = "cublas_hgemm"
+    for hand, label, color, marker in (
+        ("wgmma_kernel1", "kernel1 (64x64, 1 WG)", "tab:blue", "o"),
+        ("wgmma_kernel2", "kernel2 (128x128, 2 WG)", "tab:green", "s"),
+    ):
+        sizes = [
+            s for s in SIZES if (hand, s) in medians and (ref, s) in medians
+        ]
+        if not sizes:
+            continue
+        ratios = [100 * medians[(hand, s)] / medians[(ref, s)] for s in sizes]
+        ax.plot(sizes, ratios, marker=marker, color=color, lw=2, label=label)
     ax.set_xscale("log", base=2)
     ax.set_xticks(SIZES)
     ax.set_xticklabels(SIZES)
@@ -224,8 +234,9 @@ def hopper_ratio_chart(medians, path: Path) -> None:
     ax.set_ylabel("% of cuBLAS HGEMM")
     ax.set_ylim(0, 200)
     ax.axhline(100, color="tab:red", ls="--", lw=1)
-    ax.set_title("kernel1 (TMA + WGMMA) vs cuBLAS HGEMM on H100")
+    ax.set_title("WGMMA + TMA kernels vs cuBLAS HGEMM on H100")
     ax.grid(True, alpha=0.25)
+    ax.legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)
