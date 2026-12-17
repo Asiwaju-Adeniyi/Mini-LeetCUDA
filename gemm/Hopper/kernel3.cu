@@ -1,5 +1,5 @@
 // In this kernel, I'll try to hide latency problem using the producer-consumer tactic. 
-// Copying Pranjal, I'll implement two warpgroups (256 threads) in a CTA; and then make one the producer and the other the consumer. 
+// Copying Pranjal...I'll implement two warpgroups (256 threads) using warp specialization in a CTA; and then make one the producer and the other the consumer. 
 // All these will be manifesting in the shared memory. The barriers and the ring buffer (cyclic queue) will help implement this. 
 
 
@@ -153,3 +153,5 @@ __device__ void wgmma128(float d[8][8], bf16* sA, bf16* sB) {
         : "l"(desc_a), "l"(desc_b), "n"(int32_t(SD)), "n"(int32_t(SA)),
           "n"(int32_t(SB)), "n"(int32_t(TA)), "n"(int32_t(TB)));
 }
+
+
