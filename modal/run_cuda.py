@@ -301,6 +301,15 @@ KERNELS = [
         "cuda_driver": True,
     },
     {
+        "id": "wgmma_kernel3",
+        "source": "gemm/Hopper/kernel3.cu",
+        "kernel": "kernel3",
+        "print_name": "kernel3",
+        "dtype": "f16",
+        "display": "Hopper WGMMA + TMA (128x128x64, warp specialization)",
+        "cuda_driver": True,
+    },
+    {
         "id": "cublas_sgemm",
         "source": "gemm/cublas_ref.cu",
         "kernel": None,
@@ -330,7 +339,7 @@ SUITES = {
     # conventions, hardcoded problem size), so they live out of "all".
     "cutlass": ["matmul_cute_v0", "tiled_mma"],
     "hopper": ["wgmma_sm90"],
-    "hopper_gemm": ["wgmma_kernel1", "cublas_hgemm"],
+    "hopper_gemm": ["wgmma_kernel1", "wgmma_kernel2", "wgmma_kernel3", "cublas_hgemm"],
     "all": [
         "naive_f32",
         "naive_f16",
