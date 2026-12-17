@@ -15,7 +15,7 @@ README.
 | Path | Target | What it is | Status |
 |---|---|---|---|
 | `Ampere/` | SM80–SM86 | Eight SIMT kernels: naive, shared, 1D blocktiling, 2D blocktiling, each in fp32 and fp16 | Benchmarked on A10, H100, B200 |
-| `Hopper/` | SM90 | WGMMA + TMA GEMM (`kernel1`: 64×64×64, one warpgroup; `kernel2`: 128×128×64, two warpgroups) | Benchmarked on H100 (sm_90a) |
+| `Hopper/` | SM90 | WGMMA + TMA GEMM (`kernel1`: 64×64×64, one warpgroup; `kernel2`: 128×128×64, two warpgroups; `kernel3`: warp specialization with 2-stage ring buffer) | Benchmarked on H100 (sm_90a) |
 | `Blackwell/` | SM100 | Reserved for the UMMA/Tensor Memory track | Empty |
 | `cublas_ref.cu` | all | Shared cuBLAS SGEMM / HGEMM reference | Shared |
 | `figures/` | A10 + H100 | Generated ladder plots and `make_figures.py` | A10 + H100 |
@@ -151,48 +151,47 @@ modal run modal/run_cuda.py --suite cublas_hgemm --mode sweep \
   --sizes 2048,4096 --reps 5 --gpu h100a
 ```
 
-**H100 (sm_90a) — WGMMA + TMA track (`Hopper/kernel1.cu`, `Hopper/kernel2.cu`)**
+**H100 (sm_90a) — WGMMA + TMA track (`Hopper/kernel1.cu`, `Hopper/kernel2.cu`, `Hopper/kernel3.cu`)**
 
-Two rungs of the same raw CUDA/PTX track. `kernel1` is one warpgroup on a
+Three rungs of the same raw CUDA/PTX track. `kernel1` is one warpgroup on a
 64×64×64 CTA tile with one `m64n64k16` atom per K-slice. `kernel2` doubles the
 output tile to 128×128×64 and splits it across two warpgroups, each issuing one
 `m64n128k16` atom (64 fp32 accumulators per thread, `d[8][8]`). Both use
-single-stage TMA loads with 128-byte swizzle. A is `M×K` row-major, B is `N×K`
-row-major (K contiguous), and C is `M×N` row-major. The harness rounds random
-inputs to bf16, mirrors the exact same values into fp16 for cuBLAS, and compares
-every output element. TFLOP/s, median of 5 reps, each with 5 warmup + 50 timed
-launches:
+single-stage TMA loads with 128-byte swizzle. `kernel3` introduces warp
+specialization: warpgroup 0 is a dedicated producer (TMA loads), warpgroup 1 is
+the consumer (WGMMA). A 2-stage ring buffer in shared memory and `full`/`empty`
+barriers coordinate the producer-consumer pipeline, allowing TMA loads to
+overlap with WGMMA compute. A is `M×K` row-major, B is `N×K` row-major (K
+contiguous), and C is `M×N` row-major. The harness rounds random inputs to bf16,
+mirrors the exact same values into fp16 for cuBLAS, and compares every output
+element. TFLOP/s, median of 5 reps, each with 5 warmup + 50 timed launches:
 
-| size | kernel1 (64×64, 1 WG) | kernel2 (128×128, 2 WG) | cuBLAS HGEMM |
-|---|---|---|---|
-| 128 | **0.96** | 0.69 | 0.56 |
-| 256 | **6.27** | 4.47 | 4.35 |
-| 512 | **35.12** | 24.76 | 39.18 |
-| 1024 | **145.62** | 121.58 | 281.10 |
-| 2048 | 276.63 | **430.77** | 683.41 |
-| 4096 | 279.81 | **413.40** | 764.01 |
-| **4096³ time (ms)** | 0.491 | **0.333** | 0.180 |
-| **% of cuBLAS @ 4096³** | 36.6 | **54.1** | 100 |
-| **% of peak @ 4096³** | 28.3 | **41.8** | 77.2 |
+| size | kernel1 (64×64, 1 WG) | kernel2 (128×128, 2 WG) | kernel3 (warp spec) | cuBLAS HGEMM |
+|---|---|---|---|---|
+| 128 | **0.96** | 0.69 | 0.77 | 0.73 |
+| 256 | **6.28** | 4.44 | 5.22 | 5.15 |
+| 512 | **35.12** | 24.88 | 32.07 | 46.08 |
+| 1024 | **146.62** | 121.08 | 173.04 | 294.36 |
+| 2048 | 277.03 | 431.74 | **432.63** | 690.85 |
+| 4096 | 279.17 | 412.46 | **415.28** | 770.47 |
+| **4096³ time (ms)** | 0.492 | 0.333 | **0.331** | 0.178 |
+| **% of cuBLAS @ 4096³** | 36.2 | 53.5 | **53.9** | 100 |
+| **% of peak @ 4096³** | 28.2 | 41.7 | **42.0** | 77.9 |
 
-At 4096³ kernel2 reaches **413.4 TFLOP/s**, 54.1% of cuBLAS HGEMM and 41.8% of
-the 989.4 TFLOP/s dense BF16 tensor-core peak, a 1.48× step over kernel1.
-Doubling the tile doubles arithmetic intensity, and the measured L2 read traffic
-falls exactly in half (1.07e8 → 5.15e7 sectors); NCU's tensor-pipe utilization
-rises from 29.5% to 42.8%. kernel2 is slower below 2048³, though: four times
-fewer CTAs and a 90-register footprint (64 accumulator registers; two
-256-thread blocks per SM, 24% occupancy) lose to kernel1's smaller-tile
-occupancy until traffic dominates. From 2048³ up the halved A/B traffic wins.
-At 128–256 both kernels' apparent wins over cuBLAS are launch-latency
-artifacts — those rows are only 4–6 µs long. The remaining limiter is still the
-single-stage pipeline: every K-slice pays a TMA fill followed by a
-warpgroup-wide wait (12.5 long-scoreboard + 6.7 barrier cycles per issued
-instruction). The next rungs are a 2–3 stage TMA pipeline, warp specialization,
-and a 128×256 tile with two atoms per warpgroup. Reproduce with:
+At 4096³ kernel3 reaches **415.3 TFLOP/s**, 53.9% of cuBLAS HGEMM and 42.0% of
+the 989.4 TFLOP/s dense BF16 tensor-core peak — a marginal improvement over
+kernel2. The warp specialization infrastructure is in place (producer/consumer
+roles, ring buffer, barrier coordination), but only 1 of the 128 producer
+threads does useful work (TMA issue), leaving 127 threads idle. kernel3 shows
+stronger gains at smaller sizes (1024³: 173 vs 121 TFLOP/s) where the pipelining
+hides more of the TMA latency relative to the total K-loop iterations. At large
+sizes the single consumer warpgroup saturates; the next steps are multiple
+consumer warpgroups, software pipelining within the consumer, and a 128×256 tile.
+Reproduce with:
 
 ```bash
 modal run modal/run_cuda.py --suite hopper_gemm \
-  --jobs wgmma_kernel1,wgmma_kernel2,cublas_hgemm --mode sweep \
+  --jobs wgmma_kernel1,wgmma_kernel2,wgmma_kernel3,cublas_hgemm --mode sweep \
   --sizes 128,256,512,1024,2048,4096 --reps 5 --gpu h100a
 ```
 
@@ -392,40 +391,57 @@ rows record their own clock snapshots in `bench_all.csv`.
 
 ## Hopper
 
-`Hopper/kernel1.cu` and `Hopper/kernel2.cu` are the raw CUDA/PTX rungs on this
-track. Both use the same layout contract — A `M×K` row-major, B `N×K` row-major
-(K contiguous), C `M×N` row-major — and the same single-stage TMA pipeline:
-128-byte swizzle, `cp.async.bulk.tensor.2d` loads tracked by mbarrier
-transaction counts, then a block-wide barrier before the next K-slice.
+`Hopper/kernel1.cu`, `Hopper/kernel2.cu`, and `Hopper/kernel3.cu` are the raw
+CUDA/PTX rungs on this track. All use the same layout contract — A `M×K`
+row-major, B `N×K` row-major (K contiguous), C `M×N` row-major.
 
 kernel1:
 
 - 64×64×64 CTA tile, 128 threads, flat grid `(N/64)*(M/64)`.
 - `wgmma.mma_async.m64n64k16.f32.bf16.bf16`, four K-steps per tile, 32 fp32
   accumulators per thread.
-- the epilogue maps the WGMMA accumulator fragment directly to row-major C.
+- Single-stage TMA pipeline: 128-byte swizzle, `cp.async.bulk.tensor.2d` loads
+  tracked by mbarrier transaction counts, then a block-wide barrier before the
+  next K-slice.
+- The epilogue maps the WGMMA accumulator fragment directly to row-major C.
 
 kernel2:
 
 - 128×128×64 CTA tile, 256 threads (two warpgroups), flat grid
   `(N/128)*(M/128)`. Warpgroup 0 owns output rows 0–63, warpgroup 1 rows
   64–127; both read the full 128-column B tile.
-- one `wgmma.mma_async.m64n128k16.f32.bf16.bf16` per warpgroup per K-slice,
+- One `wgmma.mma_async.m64n128k16.f32.bf16.bf16` per warpgroup per K-slice,
   64 fp32 accumulators per thread (`d[8][8]`).
-- the epilogue packs two adjacent bf16 outputs per thread into one 32-bit
+- Single-stage TMA pipeline with 128-byte swizzle.
+- The epilogue packs two adjacent bf16 outputs per thread into one 32-bit
   store.
 
-At 4096³ kernel1 runs at **279.8 TFLOP/s** (36.6% of cuBLAS HGEMM, 28.3% of the
-989.4 TFLOP/s dense BF16 peak) and kernel2 at **413.4 TFLOP/s** (54.1%, 41.8%).
-The step comes from arithmetic intensity, not the atom: the 128×128 tile halves
-TMA traffic, while the single-stage pipeline still serializes each fill behind
-the previous WGMMA batch. The next rungs are a 2–3 stage TMA pipeline, warp
-specialization, and a 128×256 tile. The cuBLAS HGEMM reference measured in the
-latest sweep is **764.0 TFLOP/s** at 4096³, 77.2% of peak.
+kernel3:
+
+- 128×128×64 CTA tile, 256 threads (two warpgroups), flat grid
+  `(N/128)*(M/128)`.
+- Warp specialization: warpgroup 0 is the **producer** (TMA loads only),
+  warpgroup 1 is the **consumer** (WGMMA compute only).
+- 2-stage ring buffer (`sizeQ=2`) with `full[sizeQ]` and `empty[sizeQ]`
+  barriers for producer-consumer coordination.
+- Producer (thread 0 of WG0) issues TMA loads into ring buffer slots; consumer
+  (all 128 threads of WG1) waits on `full`, computes WGMMA, and signals
+  `empty`.
+- 154 registers/thread, 65.6 KB shared memory (2 × 32 KB for A/B tiles).
+
+At 4096³ kernel1 runs at **279.2 TFLOP/s** (36.2% of cuBLAS HGEMM, 28.2% of the
+989.4 TFLOP/s dense BF16 peak), kernel2 at **412.5 TFLOP/s** (53.5%, 41.7%), and
+kernel3 at **415.3 TFLOP/s** (53.9%, 42.0%). The kernel2→kernel3 step is
+marginal at large sizes because only 1 of 128 producer threads does useful work
+and the single consumer warpgroup saturates. The benefit is more visible at
+smaller sizes (1024³: 173 vs 121 TFLOP/s) where the pipelining hides more of
+the TMA latency. The next rungs are multiple consumer warpgroups, software
+pipelining within the consumer, and a 128×256 tile. The cuBLAS HGEMM reference
+measured in the latest sweep is **770.5 TFLOP/s** at 4096³, 77.9% of peak.
 
 ```bash
 modal run modal/run_cuda.py --suite hopper_gemm \
-  --jobs wgmma_kernel1,wgmma_kernel2,cublas_hgemm --mode sweep \
+  --jobs wgmma_kernel1,wgmma_kernel2,wgmma_kernel3,cublas_hgemm --mode sweep \
   --sizes 128,256,512,1024,2048,4096 --reps 5 --gpu h100a
 ```
 
@@ -460,8 +476,10 @@ clusters / multicast, 2-SM MMA, and the epilogue.
   single-stage pipeline)
 - [x] kernel2: 128×128×64 tile, two warpgroups, `m64n128k16` (413 TFLOP/s
   at 4096³)
-- [ ] 2–3 stage TMA pipeline to overlap fills with WGMMA
-- [ ] Warp specialization (producer/consumer) and a vectorized epilogue
+- [x] kernel3: Warp specialization (producer/consumer) with 2-stage ring buffer
+  (415 TFLOP/s at 4096³)
+- [ ] Multiple consumer warpgroups to utilize idle producer threads
+- [ ] Software pipelining within the consumer (overlap WGMMA batches)
 - [ ] 128×256 tile with two atoms per warpgroup
 
 ### Blackwell
