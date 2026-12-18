@@ -132,11 +132,10 @@ template <typename T, int BM, int BN, class TmaStore, class gmemTensor>
 
 __global__ void kernel_TMA_Store(__grid_constant__ const TmaStoreA tmaStore, 
   gmemTensor gmemTensor) {
-  __shared__ T sA[BM * BK];
-  __shared__ T sB[BN * BK];
+  __shared__ T sC[BM * BN];
 
-  auto smemLayout = make_layout(make_shape(BM, BK), LayoutRight{});
-  auto smemTensor = make_tensor(make_smem_ptr(sA), smemLayoutA);
+  auto smemLayout = make_layout(make_shape(BM, BN), LayoutRight{});
+  auto smemTensor = make_tensor(make_smem_ptr(sC), smemLayout);
 
   for (int i = 0; i < BN; i++) {
     smemTensor(threadIdx.x, i) = threadIdx.x;
@@ -145,12 +144,17 @@ __global__ void kernel_TMA_Store(__grid_constant__ const TmaStoreA tmaStore,
   __syncthreads();
   tma_store_fence();
 
+  if (threadIdx.x == 0) {
+    auto gmemTensorC = tmaStore.get_tma_tensor(shape(gmemTensor));
+    auto gmemTensorCtile = local_tile(gmemTensorC, Tile<Int<BM> Int<BN>>{}, make_coord(blockIdx.x, blockIdx.y));
 
+    auto tma_store_per_block = tmaStore.get_slice(0);
+
+    copy(tmaStore, tma_store_per_block.partition_S(smemTensor), tma_store_per_block.partition_D(gmemTensorCtile));
+
+    tma_store_arrive();
   
+  }
 
-
-  
-
-
-
+  tma_store_wait<0>();
 }
