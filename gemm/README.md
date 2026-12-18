@@ -245,7 +245,7 @@ Regenerate anytime with `.venv/bin/python gemm/figures/make_figures.py
 to the Oct 27 2026 A10 sweep). The script filters the accumulated CSV by
 architecture: `sm_86` rows produce the A10 ladder, `sm_90a` rows produce the
 Hopper WGMMA charts. Passing a report that contains both — for example
-`modal/reports/20261215T102542Z/bench_all.csv` — regenerates all five figures.
+`modal/reports/20261217T173927Z/bench_all.csv` — regenerates all five figures.
 For `sm_90a` the script takes the latest run per (kernel, size), so split
 sweeps and older kernel revisions are not mixed.
 
@@ -257,7 +257,7 @@ sweeps and older kernel revisions are not mixed.
 
 ![TFLOP/s vs size, Hopper WGMMA + TMA vs cuBLAS HGEMM](figures/hopper_gflops_vs_size.png)
 
-![kernel1 and kernel2 as % of cuBLAS HGEMM on H100](figures/hopper_vs_cublas.png)
+![kernel1–kernel3 as % of cuBLAS HGEMM on H100](figures/hopper_vs_cublas.png)
 
 ### NCU at 4096³ on A10 (Speed-of-Light summary)
 
@@ -311,8 +311,39 @@ Readings worth internalizing, one per rung:
    conversation (`mma.m16n8k16` with fp32 accumulate) and is the next ladder
    entirely.
 
-The NCU numbers are A10-only. H100 and B200 were benchmarked with the same
-harness but were not NCU-profiled in this pass.
+### NCU at 4096³ on H100 (Speed-of-Light summary)
+
+The Hopper track is profiled with Nsight Compute 2026.2.1 on the same CUDA
+13.3.1 H100 worker (`sm_90a`, driver 620.70.10): `--set full
+--clock-control none`, one launch after six warmups. The kernel2 report lives
+in `modal/reports/20261215T093343Z/` and agrees with the timed run (331.8 µs
+profiled vs 0.333 ms at 4096³).
+
+| kernel | duration | Compute (SM) % | Memory % | DRAM % | L1/TEX % | L2 % | achieved occ. | regs/thread |
+|---|---|---|---|---|---|---|---|---|
+| kernel2 (128×128, 2 WG) | 331.8 µs | 42.8 | 58.1 | 18.0 | 35.5 | 57.9 | 24.1 % | 90 |
+
+1. **Memory, not the tensor pipe, is the ceiling.** Compute (SM) throughput is
+   42.8% while the memory side reports 58.1% (L2 57.9%, DRAM only 18.0%): the
+   tile streams through L2 and shared memory, and the tensor pipe never becomes
+   the limiting resource. Tensor is still the busiest compute pipeline (42.8%);
+   ALU is second at 12.1% of executed instructions.
+
+2. **Occupancy is capped by registers, not shared memory.** 90 regs/thread
+   allows two 256-thread blocks per SM (Block Limit Registers = 2, Shared Mem =
+   3), so theoretical occupancy is 25% and achieved is 24.1% — 15.4 active warps
+   per SM, 3.86 per scheduler. There are no spills.
+
+3. **The gap is latency, not raw bandwidth.** Each scheduler issues an
+   instruction every 6.8 cycles (IPC 0.58, issue slots busy 14.3%) and has no
+   eligible warp in 85.4% of cycles; 12.5 of the 26.5 cycles between issues
+   (47%) are L1TEX scoreboard stalls. That is the signature of a single-stage
+   pipeline that waits synchronously for each tile: the fix is deeper staging
+   plus dedicated producer warps, which is exactly what kernel3 adds.
+
+The A10 rows above come from the Oct 2026 Ampere sweep; the H100 row comes from
+the Dec 15 2026 Hopper sweep. kernel1 and kernel3 have benchmark numbers but no
+NCU report yet, and B200 was benchmarked with the same harness but not profiled.
 
 ### Running and profiling
 
@@ -365,22 +396,24 @@ kernel per size, exported as both `.ncu-rep` (GUI) and `_details.txt` /
 | Correctness | sampled compare against a CPU reference; 0 mismatches at every size | same | same |
 | cuBLAS | `cublasSgemm` (default FP32, no TF32) and `cublasGemmEx` fp16→fp32→fp16 tensor-op | same calls | same calls |
 | Peak (dense) | 31.2 FP32 / 250 FP16 TC | 66.9 FP32 / 989.4 BF16 TC | 80 FP32 / 2250 BF16 TC |
-| NCU | `--launch-skip 6`, `--launch-count 1`, `--set full`, `--clock-control none` | not profiled | not profiled |
+| NCU | `--launch-skip 6`, `--launch-count 1`, `--set full`, `--clock-control none` | kernel2 only (2026.2.1) | not profiled |
 
 The `h100` column above is the historical CUDA 12.4.0 convention. The Hopper
 track uses the `h100a` config (CUDA 13.3.1, `sm_90a`), which also builds raw
-WGMMA kernels; its cuBLAS HGEMM reference is the 5-rep table above. The Hopper kernel1 and kernel2 rows use the same 5 warmup + 50 timed launches
+WGMMA kernels; its cuBLAS HGEMM reference is the 5-rep table above. The Hopper
+kernel1, kernel2, and kernel3 rows use the same 5 warmup + 50 timed launches
 and 5 reps, with bf16 inputs mirrored to fp16 for the cuBLAS comparison and a
 full elementwise tolerance check.
 
 Reports: the A10 numbers come from `modal/reports/20261027T065855Z/`, with the
 smaller `20261027T065505Z/` and `20261027T065012Z/` runs alongside it. The
 H100 table comes from `modal/reports/20261105T064144Z/` and the B200 table from
-`modal/reports/20261105T065011Z/`. The Hopper kernel1, kernel2, and cuBLAS
-HGEMM numbers come from the unified 5-rep sweep `20261215T102542Z/`; its
-`bench_all.csv` is the cumulative table, and earlier kernel1-only sweeps are
-also archived under `modal/reports/`. An A10 warmup after the directory move is
-in `modal/reports/20261105T063955Z/`.
+`modal/reports/20261105T065011Z/`. The Hopper kernel1 and kernel2 numbers come
+from the unified 5-rep sweep `20261215T102542Z/`, and the kernel1–kernel3 rows
+(plus cuBLAS HGEMM) are refreshed in `20261217T173927Z/`; its `bench_all.csv` is
+the cumulative table, and earlier kernel1-only sweeps are also archived under
+`modal/reports/`. The kernel2 NCU report is `20261215T093343Z/`. An A10 warmup
+after the directory move is in `modal/reports/20261105T063955Z/`.
 
 One caveat NCU itself prints on every report: profiling ran with
 `--clock-control none` so the SM frequency reflects whatever clocks the

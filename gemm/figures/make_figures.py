@@ -61,6 +61,7 @@ AMPERE_SERIES = {
 HOPPER_SERIES = [
     ("wgmma_kernel1", "kernel1: TMA + WGMMA (64x64, 1 WG)"),
     ("wgmma_kernel2", "kernel2: TMA + WGMMA (128x128, 2 WG)"),
+    ("wgmma_kernel3", "kernel3: TMA + WGMMA (128x128, warp spec)"),
     ("cublas_hgemm", "cuBLAS HGEMM"),
 ]
 
@@ -78,6 +79,9 @@ STYLE = {
     ),
     "kernel2: TMA + WGMMA (128x128, 2 WG)": dict(
         color="tab:green", marker="s", lw=2
+    ),
+    "kernel3: TMA + WGMMA (128x128, warp spec)": dict(
+        color="tab:orange", marker="^", lw=2
     ),
     "cuBLAS HGEMM": dict(color="tab:red", ls="--", marker="*", lw=2),
 }
@@ -219,6 +223,7 @@ def hopper_ratio_chart(medians, path: Path) -> None:
     for hand, label, color, marker in (
         ("wgmma_kernel1", "kernel1 (64x64, 1 WG)", "tab:blue", "o"),
         ("wgmma_kernel2", "kernel2 (128x128, 2 WG)", "tab:green", "s"),
+        ("wgmma_kernel3", "kernel3 (128x128, warp spec)", "tab:orange", "^"),
     ):
         sizes = [
             s for s in SIZES if (hand, s) in medians and (ref, s) in medians
