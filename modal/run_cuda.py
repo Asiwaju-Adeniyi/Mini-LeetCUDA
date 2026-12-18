@@ -310,6 +310,14 @@ KERNELS = [
         "cuda_driver": True,
     },
     {
+        "id": "flashv1",
+        "source": "attention/flashv1.cu",
+        "kernel": "flashAttentionV1",
+        "print_name": "flashv1",
+        "dtype": "f16",
+        "display": "Flash Attention v1 (Br=64, Bc=64)",
+    },
+    {
         "id": "cublas_sgemm",
         "source": "gemm/cublas_ref.cu",
         "kernel": None,
@@ -340,6 +348,7 @@ SUITES = {
     "cutlass": ["matmul_cute_v0", "tiled_mma"],
     "hopper": ["wgmma_sm90"],
     "hopper_gemm": ["wgmma_kernel1", "wgmma_kernel2", "wgmma_kernel3", "cublas_hgemm"],
+    "attention": ["flashv1"],
     "all": [
         "naive_f32",
         "naive_f16",
@@ -363,6 +372,7 @@ REPORTS_SUBDIR_BY_SUITE = {
     "cutlass": "cutlass",
     "hopper": "cutlass",
     "hopper_gemm": "gemm",
+    "attention": "attention",
 }
 
 
@@ -1117,7 +1127,7 @@ def _download_file(remote_name: str, local_dir: Path, subdir: str) -> Path:
 
 @app.local_entrypoint()
 def main(
-    suite: Literal["naive", "cublas", "cublas_hgemm", "cutlass", "hopper", "hopper_gemm", "all"] = "naive",
+    suite: Literal["naive", "cublas", "cublas_hgemm", "cutlass", "hopper", "hopper_gemm", "attention", "all"] = "naive",
     gpu: Literal["a10", "a100", "h100", "h100a", "b200"] = "a10",
     mode: Literal["warmup", "profile", "both", "sweep", "ncu-sweep", "all"] = "both",
     size: int = 4096,

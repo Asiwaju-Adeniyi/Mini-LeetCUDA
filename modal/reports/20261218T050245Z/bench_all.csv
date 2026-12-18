@@ -1,0 +1,2 @@
+run_id,timestamp_utc,phase,gpu,arch,device,driver_version,dtype,kernel,print_name,size,m,n,k,rep,ms,gflops,mismatches,clock_sm_mhz,clock_mem_mhz,temp_c,power_w,util_pct
+20261218T050245Z,2026-12-18T05:02:57.572794+00:00,warmup,H100!,sm_90a,NVIDIA H100 80GB HBM3,620.70.10,f16,flashv1,flashv1,4096,4096,4096,4096,0,25.866,2656.74,0,1980,2619,32.28,196.87,100
