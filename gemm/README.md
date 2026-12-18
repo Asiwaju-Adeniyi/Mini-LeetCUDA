@@ -315,9 +315,10 @@ Readings worth internalizing, one per rung:
 
 The Hopper track is profiled with Nsight Compute 2026.2.1 on the same CUDA
 13.3.1 H100 worker (`sm_90a`, driver 620.70.10): `--set full
---clock-control none`, one launch after six warmups. The kernel2 report lives
-in `modal/reports/20261215T093343Z/` and agrees with the timed run (331.8 µs
-profiled vs 0.333 ms at 4096³).
+--clock-control none`, one launch after the correctness run plus five warmups
+(`--launch-skip 6`). The kernel2 report lives in
+`modal/reports/20261215T093343Z/` and reports 331.8 µs for the profiled launch,
+matching the 0.333 ms sweep median at 4096³.
 
 | kernel | duration | Compute (SM) % | Memory % | DRAM % | L1/TEX % | L2 % | achieved occ. | regs/thread |
 |---|---|---|---|---|---|---|---|---|
