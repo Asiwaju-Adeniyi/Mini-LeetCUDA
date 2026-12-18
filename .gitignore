@@ -4,6 +4,6 @@ __pycache__/
 .venv/
 *.o
 *.bin
-.claude
-.gitignore
+*.claude
+*.gitignore
 
