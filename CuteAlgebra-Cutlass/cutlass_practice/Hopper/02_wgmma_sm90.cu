@@ -15,7 +15,9 @@ using namespace cute;
 // For the host: I create the layout and tensor for the global tensors with primitives make_layout, make_shape, and the contiguity marker. 
 // I create only the layout for Shared memory of A and B. Why? Cos we aren't allocating memory for it in the host function (that happens in the kernel) hence...
 // it's not a tensor yet in that sense. 
-// We then create the load object which takes in the description of both tensors and their 
+// We then create the load object which takes in the description of both tensors and their layouts. (we use the make_tma_copy primitive). 
+// This we use to invoke the kernel. 
+// P.S: Colfax made many syntactical and logical mistakes in the codes in the article. 
 
 template<typename T, typename I, int BM, int BN, int BK> 
 
@@ -27,7 +29,6 @@ void host_TMA_load(T* A, T* B, I M, I N, I K) {
 
     auto gLayoutB = make_layout(make_shape(N, K), LayoutRight{});
     auto gTensorB = make_tensor(make_gmem_ptr(B), gLayoutB);
-
 
      //shared memory layout object creation
     auto sLayoutA = make_layout(make_shape(BM, BK), LayoutRight{});
@@ -44,7 +45,9 @@ void host_TMA_load(T* A, T* B, I M, I N, I K) {
 }
 
 
-//Now we define the TMA loading kernel
+// Now I define the TMA loading kernel
+// It's templated with a genetic type, the tile shapes; and TMA types at compile time. 
+// 
 
 template<typename T, int mBlock, int nBlock, int kBlock, class TmaLoadA, class TmaLoadB, typename gmemTensor> 
 
@@ -53,10 +56,10 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
 
     __shared__ T smemBufferA[mBlock * kBlock];
     __shared__ T smemBufferB[nBlock * kBlock];
-    __shared__ uint64_t tma_mbarrier; //barrier to synchronize async proxy (tma here) with generic proxy other memory operations that are asynchronous
+    __shared__ uint64_t tma_mbarrier; //barrier to synchronize async proxy (tma here) with generic proxies which are other memory operations that are synchronous
     
     //In CUDA C++barriers require 3 things: arrival counts, transaction byte count, phase (0, 1). 
-    //We use transaction bytes here. 
+    //I use transaction bytes here. 
     constexpr int exp_trans_bytesA = mBlock * kBlock * sizeof(T); 
     constexpr int exp_trans_bytesB = nBlock * kBlock * sizeof(T);
 
@@ -75,9 +78,9 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
 
     //Carving out tiles per CTA for loading both A and B. 
       auto gmemTensorCoordCta_A = 
-      local_tile(gmemTensorCoordA, Tile<Int<mBlock>, Int<kBlock>>{}, make_coord(BlockIdx.x, BlockIdx.y));
+      local_tile(gmemTensorCoordA, Tile<Int<mBlock>, Int<kBlock>>{}, make_coord(blockIdx.x, blockIdx.y));
       auto gmemTensorCoordCta_B = 
-      local_tile(gmemTensorCoordB, Tile<Int<nBlock>, Int<kBlock>>{}, make_coord(BlockIdx.x, BlockIdx.y));
+      local_tile(gmemTensorCoordB, Tile<Int<nBlock>, Int<kBlock>>{}, make_coord(blockIdx.x, blockIdx.y));
 
       initialize_barrier(tma_mbarrier, 1); //since one thread triggers the TMA instruction. 
 
@@ -90,8 +93,8 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
       copy(tmaLoadA.with(tma_mbarrier), 
       loadSliceA.partition_S(gmemTensorCoordCta_A), loadSliceA.partition_D(smemTensorA));
 
-      copy(tmaLoadB.with(tma_mbarrier), 
-      loadSliceB.partition_S(gmemTensorCoordCta_B), loadSliceB.partition_D(smemTensorB))
+      copy(tmaLoadB.with(tma_mbarrier),
+      loadSliceB.partition_S(gmemTensorCoordCta_B), loadSliceB.partition_D(smemTensorB));
 
   }
      __syncthreads();
@@ -102,35 +105,33 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
 
 //Just as in TMA Load, we do the same for the TMA store. 
 
-template<typename T, typename, I int BM, int BN>
+template<typename T, typename I, int BM, int BN>
 
-void host_TMA_store(*T A, T* B, I M, I N) {
+void host_TMA_store(T* A, T* B, I M, I N) {
 
-  // global memory tensor declarations for A 
+  // global memory tensor declarations for A
   auto gmemLayoutA = make_layout(make_shape(M, N), LayoutRight{});
   auto gmemTensorA = make_tensor(make_gmem_ptr(A), gmemLayoutA);
-  auto gmemLayoutA = make_layout(make_shape(N, K), layoutRight{});
-  auto gmemTensorA = make_tensor(make_gmem_ptr(B), gmemLayoutA);
+  auto gmemLayoutB = make_layout(make_shape(N, M), LayoutRight{});
+  auto gmemTensorB = make_tensor(make_gmem_ptr(B), gmemLayoutB);
 
-  // shared memory layout declarations for B 
+  // shared memory layout declarations for B
   auto smemLayoutA = make_layout(make_shape(BM, BN), LayoutRight{});
-  auto smemLayoutB = make_layout(make_shape(BN, BK), LayoutRight{});
+  auto smemLayoutB = make_layout(make_shape(BN, BM), LayoutRight{});
 
-  //build TMA store copy object 
-  auto tmaStore = make_tma_copy(SM90_TMA_store{}, gmemTensorA, gmemTensorB, smemLayoutA, smemLayoutB);
+  //build TMA store copy object
+  auto tmaStore = make_tma_copy(SM90_TMA_STORE{}, gmemTensor, smemLayout);
   
 
   //call kernel
 
-  kernel_TMA_store<BM, BN><<<dim3{M/BM, N/BN, 1}, dim3{BM, 1, 1}>>>(tmaStore, gTensorA, gTensorB);
+  kernel_TMA_Store<T, BM, BN><<<dim3{M/BM, N/BN, 1}, dim3{BM, 1, 1}>>>(tmaStore, gmemTensorA, gmemTensorB);
 
 }
 
+template<typename T, int BM, int BN, class TmaStore, class gmemTensor> 
 
-
-template <typename T, int BM, int BN, class TmaStore, class gmemTensor> 
-
-__global__ void kernel_TMA_Store(__grid_constant__ const TmaStoreA tmaStore, 
+__global__ void kernel_TMA_Store(__grid_constant__ const TmaStore tmaStore,
   gmemTensor gmemTensor) {
   __shared__ T sC[BM * BN];
 
@@ -146,7 +147,7 @@ __global__ void kernel_TMA_Store(__grid_constant__ const TmaStoreA tmaStore,
 
   if (threadIdx.x == 0) {
     auto gmemTensorC = tmaStore.get_tma_tensor(shape(gmemTensor));
-    auto gmemTensorCtile = local_tile(gmemTensorC, Tile<Int<BM> Int<BN>>{}, make_coord(blockIdx.x, blockIdx.y));
+    auto gmemTensorCtile = local_tile(gmemTensorC, Tile<Int<BM>, Int<BN>>{}, make_coord(blockIdx.x, blockIdx.y));
 
     auto tma_store_per_block = tmaStore.get_slice(0);
 
