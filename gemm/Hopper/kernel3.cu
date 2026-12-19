@@ -9,7 +9,6 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 #include <cuda/barrier>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -17,7 +16,6 @@
 #include <cstring>
 #include <utility>
 #include <vector>
-
 #include "../../common/cuda_utils.cuh"
 #include "../cublas_ref.cuh"
 

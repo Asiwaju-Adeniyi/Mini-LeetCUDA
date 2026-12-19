@@ -47,7 +47,6 @@ void host_TMA_load(T* A, T* B, I M, I N, I K) {
 
 // Now I define the TMA loading kernel
 // It's templated with a genetic type, the tile shapes; and TMA types at compile time. 
-// 
 
 template<typename T, int mBlock, int nBlock, int kBlock, class TmaLoadA, class TmaLoadB, typename gmemTensor> 
 
