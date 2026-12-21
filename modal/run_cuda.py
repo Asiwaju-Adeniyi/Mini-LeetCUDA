@@ -319,6 +319,15 @@ KERNELS = [
         "cuda_driver": True,
     },
     {
+        "id": "wgmma_kernel5",
+        "source": "gemm/Hopper/kernel5.cu",
+        "kernel": "kernel5",
+        "print_name": "kernel5",
+        "dtype": "f16",
+        "display": "Hopper WGMMA + TMA (128x256x64, 2 consumer warpgroups, m64n256)",
+        "cuda_driver": True,
+    },
+    {
         "id": "flashv1",
         "source": "attention/flashv1.cu",
         "kernel": "flashAttentionV1",
@@ -356,7 +365,7 @@ SUITES = {
     # conventions, hardcoded problem size), so they live out of "all".
     "cutlass": ["matmul_cute_v0", "tiled_mma"],
     "hopper": ["wgmma_sm90"],
-    "hopper_gemm": ["wgmma_kernel1", "wgmma_kernel2", "wgmma_kernel3", "wgmma_kernel4", "cublas_hgemm"],
+    "hopper_gemm": ["wgmma_kernel1", "wgmma_kernel2", "wgmma_kernel3", "wgmma_kernel4", "wgmma_kernel5", "cublas_hgemm"],
     "attention": ["flashv1"],
     "all": [
         "naive_f32",

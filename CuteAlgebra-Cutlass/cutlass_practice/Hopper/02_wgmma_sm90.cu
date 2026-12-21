@@ -17,7 +17,8 @@ using namespace cute;
 // it's not a tensor yet in that sense. 
 // We then create the load object which takes in the description of both tensors and their layouts. (we use the make_tma_copy primitive). 
 // This we use to invoke the kernel. 
-// P.S: Colfax made many syntactical and logical mistakes in the codes in the article. 
+
+// P.S: Colfax made many syntactical and logical mistakes in the codes in the TMA article's code so I corrected them in mine. 
 
 template<typename T, typename I, int BM, int BN, int BK> 
 
@@ -46,7 +47,7 @@ void host_TMA_load(T* A, T* B, I M, I N, I K) {
 
 
 // Now I define the TMA loading kernel
-// It's templated with a genetic type, the tile shapes; and TMA types at compile time. 
+// It's templated with a generic type, the tile shapes; and TMA types at compile time. 
 
 template<typename T, int mBlock, int nBlock, int kBlock, class TmaLoadA, class TmaLoadB, typename gmemTensor> 
 
@@ -55,9 +56,11 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
 
     __shared__ T smemBufferA[mBlock * kBlock];
     __shared__ T smemBufferB[nBlock * kBlock];
-    __shared__ uint64_t tma_mbarrier; //barrier to synchronize async proxy (tma here) with generic proxies which are other memory operations that are synchronous
+    __shared__ uint64_t tma_mbarrier; //barrier to synchronize the single thread triggering the TMA instruction and the remaining threads.
+    //This is different from a fence (which helps to synchronize the async proxy (tma here) with generic proxies i.e. other memory operations that are synchronous. 
     
-    //In CUDA C++barriers require 3 things: arrival counts, transaction byte count, phase (0, 1). 
+
+    //In CUDA C++, barriers require 3 things: arrival counts, transaction byte count, phase (0, 1). 
     //I use transaction bytes here. 
     constexpr int exp_trans_bytesA = mBlock * kBlock * sizeof(T); 
     constexpr int exp_trans_bytesB = nBlock * kBlock * sizeof(T);
@@ -158,5 +161,9 @@ __global__ void kernel_TMA_Store(__grid_constant__ const TmaStore tmaStore,
 
   tma_store_wait<0>();
 }
+
+
+
+
 
 
