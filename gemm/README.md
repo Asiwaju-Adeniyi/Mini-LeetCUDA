@@ -36,8 +36,13 @@ same run as the kernel. Median of 5 reps.
 | kernel5 | 128×256×64 tile, 2 consumer warpgroups, `m64n256k16` | 8192 | 601.40 | 745.08 | 80.7 | 60.8 |
 | kernel6 | persistent CTAs, grouped 16×8 tile order (L2 reuse) | 8192 | 645.72 | 745.08 | 86.7 | 65.3 |
 | kernel7 | PTX mbarriers with parity waits | 8192 | 619.06 | 719.06 | 86.1 | 62.6 |
+| kernel8 | 2×1 thread-block clusters, B tile TMA-multicast to both SMs, 4-stage queue | 8192 | 765.82 | 753.60 | 101.6 | 77.4 |
+| kernel9 | micro-opts: no accumulator reset (scale-d), reordered stores, `__stwt` | 8192 | 729.73 | 717.04 | 101.8 | 73.8 |
 
-kernel1–kernel4 were measured up to 4096³; kernel5–kernel7 up to 8192³.
+kernel1–kernel4 were measured up to 4096³; kernel5–kernel9 up to 8192³.
+kernel8 and kernel9 at 8192³ are level with cuBLAS within run-to-run spread
+(kernel8 747.7–799.3, kernel9 719.2–753.9 TFLOP/s across reps).
 Reports: kernel1–3 `modal/reports/20261217T173927Z/`, kernel4
 `20261221T170249Z/`, kernel5–6 `20261222T075753Z/`, kernel7
-`20261222T091141Z/`.
+`20261222T091141Z/`, kernel8 `20261222T132136Z/`, kernel9
+`20261222T143752Z/`.
