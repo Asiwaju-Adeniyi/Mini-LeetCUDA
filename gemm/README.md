@@ -39,13 +39,17 @@ same run as the kernel. Median of 5 reps.
 | kernel8 | 2×1 thread-block clusters, B tile TMA-multicast to both SMs, 4-stage queue | 8192 | 765.82 | 753.60 | 101.6 | 77.4 |
 | kernel9 | micro-opts: no accumulator reset (scale-d), reordered stores, `__stwt` | 8192 | 729.73 | 717.04 | 101.8 | 73.8 |
 | kernel10 | async stores: tile staged in SMEM, written to C by TMA; 3-stage queue | 8192 | 789.85 | 743.39 | 106.3 | 79.8 |
+| kernel11 | Hilbert-curve tile order across cluster tiles | 8192 | 769.22 | 744.78 | 103.3 | 77.7 |
 
-kernel1–kernel4 were measured up to 4096³; kernel5–kernel10 up to 8192³.
+kernel1–kernel4 were measured up to 4096³; kernel5–kernel11 up to 8192³.
 kernel8 and kernel9 at 8192³ are level with cuBLAS within run-to-run spread
 (kernel8 747.7–799.3, kernel9 719.2–753.9 TFLOP/s across reps).
-kernel10 is ahead of cuBLAS at 8192³ in every rep (kernel10 764.6–792.0,
-cuBLAS 718.4–760.4 TFLOP/s).
+kernel10 and kernel11 are ahead of cuBLAS at 8192³ in every rep (kernel10
+764.6–792.0 vs cuBLAS 718.4–760.4; kernel11 763.9–774.9 vs cuBLAS
+731.4–761.4 TFLOP/s). SM clock snapshots in the kernel11 run dipped as low as
+1560 MHz at 8192³, so treat that margin as approximate.
 Reports: kernel1–3 `modal/reports/20261217T173927Z/`, kernel4
 `20261221T170249Z/`, kernel5–6 `20261222T075753Z/`, kernel7
 `20261222T091141Z/`, kernel8 `20261222T132136Z/`, kernel9
-`20261222T143752Z/`, kernel10 `20261222T145222Z/`.
+`20261222T143752Z/`, kernel10 `20261222T145222Z/`, kernel11
+`20261222T150201Z/`.
