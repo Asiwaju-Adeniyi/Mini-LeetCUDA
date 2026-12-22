@@ -346,6 +346,24 @@ KERNELS = [
         "cuda_driver": True,
     },
     {
+        "id": "wgmma_kernel8",
+        "source": "gemm/Hopper/kernel8.cu",
+        "kernel": "kernel8",
+        "print_name": "kernel8",
+        "dtype": "f16",
+        "display": "Hopper WGMMA + TMA (2x1 thread-block clusters, B multicast)",
+        "cuda_driver": True,
+    },
+    {
+        "id": "wgmma_kernel9",
+        "source": "gemm/Hopper/kernel9.cu",
+        "kernel": "kernel9",
+        "print_name": "kernel9",
+        "dtype": "f16",
+        "display": "Hopper WGMMA + TMA (clusters + micro-opts: scale-d, store order, __stwt)",
+        "cuda_driver": True,
+    },
+    {
         "id": "flashv1",
         "source": "attention/flashv1.cu",
         "kernel": "flashAttentionV1",
@@ -383,7 +401,7 @@ SUITES = {
     # conventions, hardcoded problem size), so they live out of "all".
     "cutlass": ["matmul_cute_v0", "tiled_mma"],
     "hopper": ["wgmma_sm90"],
-    "hopper_gemm": ["wgmma_kernel1", "wgmma_kernel2", "wgmma_kernel3", "wgmma_kernel4", "wgmma_kernel5", "wgmma_kernel6", "wgmma_kernel7", "cublas_hgemm"],
+    "hopper_gemm": ["wgmma_kernel1", "wgmma_kernel2", "wgmma_kernel3", "wgmma_kernel4", "wgmma_kernel5", "wgmma_kernel6", "wgmma_kernel7", "wgmma_kernel8", "wgmma_kernel9", "cublas_hgemm"],
     "attention": ["flashv1"],
     "all": [
         "naive_f32",
