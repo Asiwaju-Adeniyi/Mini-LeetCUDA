@@ -3,28 +3,143 @@
 This is the repo's standalone CUDA C++ GEMM track, organized by target
 architecture. `Ampere/` holds the original SIMT optimization ladder; the same
 generic kernels are also run on H100 and B200 for a cross-generation comparison.
-`Hopper/` holds the WGMMA/TMA track, starting with `kernel1.cu` (64×64) and
-`kernel2.cu` (128×128); `Blackwell/` is reserved for the UMMA/Tensor Memory
-track. All benchmark tables, NCU notes, and reproduction commands stay in this
-README.
+`Hopper/` holds the WGMMA/TMA track (`kernel1.cu` through `kernel5.cu`);
+`Blackwell/` is reserved for the UMMA/Tensor Memory track.
 
 ## NOTE: All Kernels Are Handwritten For Learning Purposes while other stuff like host harnesses, benchmark codes, README, etc. are written (and will be written) by agents.
+
+## Contents
+
+- [At a glance](#at-a-glance)
+- [Layout](#layout)
+- [Methodology](#methodology)
+- [Running and profiling](#running-and-profiling)
+- [Ampere: SIMT ladder](#ampere-simt-ladder) (A10, H100, B200)
+- [Hopper: WGMMA + TMA](#hopper-wgmma--tma) (H100, sm_90a)
+- [Blackwell](#blackwell)
+- [Figures](#figures)
+- [Roadmap](#roadmap)
+
+## At a glance
+
+Best hand-written kernel per track at 4096³:
+
+| Track | GPU | Best kernel | TFLOP/s | % of cuBLAS | % of peak | Details |
+|---|---|---|---|---|---|---|
+| Ampere SIMT (fp32) | A10 | blocktiling 2D | 11.06 | 88.1 | 35.5 (FP32) | [A10](#a10-sm_86--original-baseline) |
+| Ampere SIMT (fp32) | H100 | blocktiling 2D | 33.56 | 64.4 | 50.2 (FP32) | [H100](#h100-sm_90--same-simt-ladder) |
+| Ampere SIMT (fp32) | B200 | blocktiling 2D | 36.33 | 57.1 | 45.4 (FP32) | [B200](#b200-sm_100--same-simt-ladder) |
+| Hopper WGMMA + TMA | H100 | kernel5 (128×256, 2 consumers) | 583.71 | 75.8 | 59.0 (BF16 TC) | [Hopper results](#results-h100-sm_90a) |
+| Blackwell | B200 | — | — | — | — | not started |
 
 ## Layout
 
 | Path | Target | What it is | Status |
 |---|---|---|---|
 | `Ampere/` | SM80–SM86 | Eight SIMT kernels: naive, shared, 1D blocktiling, 2D blocktiling, each in fp32 and fp16 | Benchmarked on A10, H100, B200 |
-| `Hopper/` | SM90 | WGMMA + TMA GEMM (`kernel1`: 64×64×64, one warpgroup; `kernel2`: 128×128×64, two warpgroups; `kernel3`: warp specialization with 2-stage ring buffer; `kernel4`: warp spec variant) | Benchmarked on H100 (sm_90a) |
+| `Hopper/` | SM90 | WGMMA + TMA GEMM, `kernel1`–`kernel5` (see [Hopper kernels](#kernels-1)) | Benchmarked on H100 (sm_90a) |
 | `Blackwell/` | SM100 | Reserved for the UMMA/Tensor Memory track | Empty |
 | `cublas_ref.cu` | all | Shared cuBLAS SGEMM / HGEMM reference | Shared |
 | `figures/` | A10 + H100 | Generated ladder plots and `make_figures.py` | A10 + H100 |
 
-`Blackwell/` contains a `.gitkeep` so the empty directory survives a clone;
-`Hopper/` now holds `kernel1.cu` and `kernel2.cu`. The implementation style for
-the Blackwell track — raw CUDA/PTX or CUTLASS/CuTe — is still TBD.
+`Blackwell/` contains a `.gitkeep` so the empty directory survives a clone. The
+implementation style for the Blackwell track — raw CUDA/PTX or CUTLASS/CuTe —
+is still TBD.
 
-## Ampere
+## Methodology
+
+| | A10 (sm_86) | H100 (sm_90) | B200 (sm_100) |
+|---|---|---|---|
+| Where | Modal | Modal, GPU pinned as `H100!` | Modal |
+| CUDA | 12.4.0 | 12.4.0 | 13.3.1 |
+| Timing | 5 warmup + 50 timed launches per rep, 3 reps, median | same harness | same harness |
+| Correctness | sampled compare against a CPU reference; 0 mismatches at every size | same | same |
+| cuBLAS | `cublasSgemm` (default FP32, no TF32) and `cublasGemmEx` fp16→fp32→fp16 tensor-op | same calls | same calls |
+| Peak (dense) | 31.2 FP32 / 250 FP16 TC | 66.9 FP32 / 989.4 BF16 TC | 80 FP32 / 2250 BF16 TC |
+| NCU | `--launch-skip 6`, `--launch-count 1`, `--set full`, `--clock-control none` | kernel2 only (2026.2.1) | not profiled |
+
+The `h100` column above is the historical CUDA 12.4.0 convention. The Hopper
+track uses the `h100a` config (CUDA 13.3.1, `sm_90a`), which also builds raw
+WGMMA kernels; its cuBLAS HGEMM reference is the 5-rep table under
+[Hopper](#cublas-hgemm-reference-sm_90a). The Hopper
+kernel1–kernel5 rows use the same 5 warmup + 50 timed launches
+and 5 reps, with bf16 inputs mirrored to fp16 for the cuBLAS comparison and a
+full elementwise tolerance check.
+
+Reports: the A10 numbers come from `modal/reports/20261027T065855Z/`, with the
+smaller `20261027T065505Z/` and `20261027T065012Z/` runs alongside it. The
+H100 table comes from `modal/reports/20261105T064144Z/` and the B200 table from
+`modal/reports/20261105T065011Z/`. The Hopper kernel1 and kernel2 numbers come
+from the unified 5-rep sweep `20261215T102542Z/`, and the kernel1–kernel3 rows
+(plus cuBLAS HGEMM) are refreshed in `20261217T173927Z/`; its `bench_all.csv` is
+the cumulative table, and earlier kernel1-only sweeps are also archived under
+`modal/reports/`. The kernel2 NCU report is `20261215T093343Z/`. An A10 warmup
+after the directory move is in `modal/reports/20261105T063955Z/`. The Hopper
+kernel4 numbers come from `20261219T184913Z/`, and kernel5 (plus kernel4 below
+4096³) from `20261221T170249Z/`.
+
+One caveat NCU itself prints on every report: profiling ran with
+`--clock-control none` so the SM frequency reflects whatever clocks the
+benchmark had ramped to (`nvidia-smi` snapshots: 1095–1290 MHz across the
+A10 run). Cross-kernel comparisons within a run are sound; absolute GFLOP/s can
+wobble a few percent with the state of the die that day. The H100/B200 sweep
+rows record their own clock snapshots in `bench_all.csv`.
+
+**Peak denominators.** `% of peak` is achieved TFLOP/s divided by the dense,
+no-sparsity spec-sheet peak for the instruction path actually used. The Ampere
+SIMT kernels — including the fp16 variants, which use scalar FMA and never
+issue an MMA — use the FP32 CUDA-core peak: **31.2** TFLOP/s on A10, **66.9**
+on H100, and **80** on B200. Hopper and Blackwell tensor-core kernels use the
+dense FP16/BF16 tensor peak: **989.4** TFLOP/s on H100 and **2250** on B200.
+cuBLAS SGEMM uses the fp32 peak; cuBLAS HGEMM uses the fp16 tensor peak. These
+are boost-clock specs, so the measured-clock percentages are conservative.
+`% of cuBLAS` remains the measured baseline; `% of peak` is a second,
+analytical utilization check.
+
+## Running and profiling
+
+Standalone (needs `common/cuda_utils.cuh`; sizes must be multiples of the tile
+sizes, default 1024). The relative include resolves from the source file, so
+these commands work from the repo root:
+
+```bash
+nvcc -O3 -std=c++17 -arch=native gemm/Ampere/blocktiling_2d_f32.cu -o b2d
+./b2d 4096          # 4096 x 4096 x 4096
+./b2d 4096 2048 512 # M=4096, N=2048, K=512
+```
+
+No local CUDA toolkit required — `modal/run_cuda.py` copies the repo into a
+CUDA container, compiles, benchmarks, and NCU-profiles. See the root README for
+the full flag list. The A10 command that produced the original ladder and NCU
+write-up:
+
+```bash
+modal run modal/run_cuda.py --suite all --mode all --size 4096 --gpu a10 --open-reports
+```
+
+The H100 and B200 cross-generation tables were produced with:
+
+```bash
+modal run modal/run_cuda.py --suite all --mode sweep --gpu h100
+modal run modal/run_cuda.py --suite all --mode sweep --gpu b200
+```
+
+The current H100 cuBLAS HGEMM reference (CUDA 13.3.1, `sm_90a`, 5 reps) uses
+the focused suite and the `h100a` GPU config:
+
+```bash
+modal run modal/run_cuda.py --suite cublas_hgemm --mode sweep \
+  --sizes 2048,4096 --reps 5 --gpu h100a
+```
+
+Median-of-3 results land in `modal/reports/<run_id>/bench_all.csv` (all sizes
+128…4096, 3 reps). `--mode ncu-sweep` additionally writes one NCU report per
+kernel per size, exported as both `.ncu-rep` (GUI) and `_details.txt` /
+`_raw.csv` (text).
+
+## Ampere: SIMT ladder
+
+### Kernels
 
 Eight standalone compute kernels form the classic optimization ladder, each one
 a standalone binary that allocates its inputs, verifies against a CPU reference,
@@ -46,25 +161,13 @@ write-up.
 
 ### Results
 
-Problem: square GEMM, `M = N = K` from 128 to 4096, median of 3 reps. The A10
-tables are the original baseline. The H100 and B200 tables rerun the exact same
-generic SIMT kernels on newer GPUs; they are not architecture-specific H100 or
-B200 implementations. The H100 cuBLAS HGEMM reference is also re-measured on
-the current CUDA 13.3.1 / `sm_90a` toolkit below; the historical H100 table
-stays on CUDA 12.4.0 so it remains comparable to its original run.
+Problem: square GEMM, `M = N = K` from 128 to 4096, median of 3 reps, GFLOP/s.
+The A10 tables are the original baseline. The H100 and B200 tables rerun the
+exact same generic SIMT kernels on newer GPUs; they are not
+architecture-specific H100 or B200 implementations, and the H100 table stays on
+CUDA 12.4.0 so it remains comparable to its original run.
 
-**Peak denominators.** `% of peak` is achieved TFLOP/s divided by the dense,
-no-sparsity spec-sheet peak for the instruction path actually used. The Ampere
-SIMT kernels — including the fp16 variants, which use scalar FMA and never
-issue an MMA — use the FP32 CUDA-core peak: **31.2** TFLOP/s on A10, **66.9**
-on H100, and **80** on B200. Hopper and Blackwell tensor-core kernels use the
-dense FP16/BF16 tensor peak: **989.4** TFLOP/s on H100 and **2250** on B200.
-cuBLAS SGEMM uses the fp32 peak; cuBLAS HGEMM uses the fp16 tensor peak. These
-are boost-clock specs, so the measured-clock percentages are conservative.
-`% of cuBLAS` remains the measured baseline; `% of peak` is a second,
-analytical utilization check.
-
-**A10 (sm_86) — original baseline**
+#### A10 (sm_86) — original baseline
 
 *fp32 kernels*
 
@@ -101,7 +204,7 @@ half of the story: they are statistically the *same speed as their fp32 twins*
 2048³, itself only ~34% of the A10's 250 TFLOP/s tensor peak. Half-precision
 storage costs nothing scalar-wise and buys nothing — until `mma` shows up.
 
-**H100 (sm_90) — same SIMT ladder**
+#### H100 (sm_90) — same SIMT ladder
 
 *fp32 kernels*
 
@@ -129,73 +232,7 @@ storage costs nothing scalar-wise and buys nothing — until `mma` shows up.
 | **% of cuBLAS @ 4096³** | 0.7 | 1.4 | 2.2 | **4.3** | 100 |
 | **% of peak @ 4096³** | 7.1 | 14.4 | 23.4 | **45.5** | 70.8 (TC) |
 
-**H100 (sm_90a, CUDA 13.3.1) — focused cuBLAS HGEMM reference**
-
-The historical H100 table above uses CUDA 12.4.0. For the Hopper track, the
-shared `cublas_ref.cu` HGEMM baseline is also measured with the CUDA 13.3.1
-image and `sm_90a`, keeping the same `cublasGemmEx` fp16→fp32→fp16 call.
-Median of 5 reps, each with 5 warmup + 50 timed launches:
-
-| size | median | min | max | spread | SM clock | % of peak |
-|---|---|---|---|---|---|---|
-| 2048 | 680.6 TFLOP/s | 674.6 | 684.4 | 1.44% | 1980 MHz | 68.8% |
-| 4096 | 762.7 TFLOP/s | 761.6 | 763.3 | 0.22% | 1980 MHz | 77.1% |
-
-Both sizes report 0 mismatches. This focused run predates the patched-kernel
-sweep; the cuBLAS rows measured alongside the WGMMA kernels in the latest
-sweep give **764.0 TFLOP/s** at 4096³ (77.2% of peak), consistent with the
-focused run within run-to-run variance. Reproduce with:
-
-```bash
-modal run modal/run_cuda.py --suite cublas_hgemm --mode sweep \
-  --sizes 2048,4096 --reps 5 --gpu h100a
-```
-
-**H100 (sm_90a) — WGMMA + TMA track (`Hopper/kernel1.cu`, `Hopper/kernel2.cu`, `Hopper/kernel3.cu`)**
-
-Three rungs of the same raw CUDA/PTX track. `kernel1` is one warpgroup on a
-64×64×64 CTA tile with one `m64n64k16` atom per K-slice. `kernel2` doubles the
-output tile to 128×128×64 and splits it across two warpgroups, each issuing one
-`m64n128k16` atom (64 fp32 accumulators per thread, `d[8][8]`). Both use
-single-stage TMA loads with 128-byte swizzle. `kernel3` introduces warp
-specialization: warpgroup 0 is a dedicated producer (TMA loads), warpgroup 1 is
-the consumer (WGMMA). A 2-stage ring buffer in shared memory and `full`/`empty`
-barriers coordinate the producer-consumer pipeline, allowing TMA loads to
-overlap with WGMMA compute. A is `M×K` row-major, B is `N×K` row-major (K
-contiguous), and C is `M×N` row-major. The harness rounds random inputs to bf16,
-mirrors the exact same values into fp16 for cuBLAS, and compares every output
-element. TFLOP/s, median of 5 reps, each with 5 warmup + 50 timed launches:
-
-| size | kernel1 (64×64, 1 WG) | kernel2 (128×128, 2 WG) | kernel3 (warp spec) | kernel4 | cuBLAS HGEMM |
-|---|---|---|---|---|---|
-| 128 | **0.96** | 0.69 | 0.77 | — | 0.73 |
-| 256 | **6.28** | 4.44 | 5.22 | — | 5.15 |
-| 512 | **35.12** | 24.88 | 32.07 | — | 46.08 |
-| 1024 | **146.62** | 121.08 | 173.04 | — | 294.36 |
-| 2048 | 277.03 | 431.74 | 432.63 | — | 690.85 |
-| 4096 | 279.17 | 412.46 | 415.28 | **417.03** | 770.47 |
-| **4096³ time (ms)** | 0.492 | 0.333 | 0.331 | **0.330** | 0.178 |
-| **% of cuBLAS @ 4096³** | 36.2 | 53.5 | 53.9 | **54.1** | 100 |
-| **% of peak @ 4096³** | 28.2 | 41.7 | 42.0 | **42.1** | 77.9 |
-
-At 4096³ kernel3 reaches **415.3 TFLOP/s**, 53.9% of cuBLAS HGEMM and 42.0% of
-the 989.4 TFLOP/s dense BF16 tensor-core peak — a marginal improvement over
-kernel2. The warp specialization infrastructure is in place (producer/consumer
-roles, ring buffer, barrier coordination), but only 1 of the 128 producer
-threads does useful work (TMA issue), leaving 127 threads idle. kernel3 shows
-stronger gains at smaller sizes (1024³: 173 vs 121 TFLOP/s) where the pipelining
-hides more of the TMA latency relative to the total K-loop iterations. At large
-sizes the single consumer warpgroup saturates; the next steps are multiple
-consumer warpgroups, software pipelining within the consumer, and a 128×256 tile.
-Reproduce with:
-
-```bash
-modal run modal/run_cuda.py --suite hopper_gemm \
-  --jobs wgmma_kernel1,wgmma_kernel2,wgmma_kernel3,cublas_hgemm --mode sweep \
-  --sizes 128,256,512,1024,2048,4096 --reps 5 --gpu h100a
-```
-
-**B200 (sm_100) — same SIMT ladder**
+#### B200 (sm_100) — same SIMT ladder
 
 *fp32 kernels*
 
@@ -223,7 +260,7 @@ modal run modal/run_cuda.py --suite hopper_gemm \
 | **% of cuBLAS @ 4096³** | 0.3 | 0.8 | 1.2 | **1.9** | 100 |
 | **% of peak @ 4096³** | 6.4 | 14.3 | 22.7 | **34.6** | 65.9 (TC) |
 
-**Cross-generation takeaway**
+### Cross-generation takeaway
 
 At 4096³, the 2D-blocktiling f32 kernel goes from 11.1 TFLOP/s on A10 to
 33.6 TFLOP/s on H100 and 36.3 TFLOP/s on B200. That is real scaling, but cuBLAS
@@ -237,27 +274,6 @@ kernels are **33.8% → 45.5% → 34.6%**, while cuBLAS HGEMM itself is
 **23.7% → 70.8% → 65.9%** of the tensor peak. The Ampere ladder is a memory/
 instruction-level exercise; the H100 and B200 tracks exist to replace that
 scalar-FMA path with WGMMA and UMMA/Tensor Memory.
-
-### Figures
-
-Regenerate anytime with `.venv/bin/python gemm/figures/make_figures.py
-[path/to/bench_all.csv]` (matplotlib inside the repo venv; the script defaults
-to the Oct 27 2026 A10 sweep). The script filters the accumulated CSV by
-architecture: `sm_86` rows produce the A10 ladder, `sm_90a` rows produce the
-Hopper WGMMA charts. Passing a report that contains both — for example
-`modal/reports/20261217T173927Z/bench_all.csv` — regenerates all five figures.
-For `sm_90a` the script takes the latest run per (kernel, size), so split
-sweeps and older kernel revisions are not mixed.
-
-![GFLOP/s vs size, fp32 ladder vs cuBLAS SGEMM](figures/f32_gflops_vs_size.png)
-
-![GFLOP/s vs size, fp16 storage vs cuBLAS HGEMM](figures/f16_gflops_vs_size.png)
-
-![Best Ampere SIMT kernel as % of cuBLAS](figures/blocktiling_2d_vs_cublas.png)
-
-![TFLOP/s vs size, Hopper WGMMA + TMA vs cuBLAS HGEMM](figures/hopper_gflops_vs_size.png)
-
-![kernel1–kernel3 as % of cuBLAS HGEMM on H100](figures/hopper_vs_cublas.png)
 
 ### NCU at 4096³ on A10 (Speed-of-Light summary)
 
@@ -311,124 +327,22 @@ Readings worth internalizing, one per rung:
    conversation (`mma.m16n8k16` with fp32 accumulate) and is the next ladder
    entirely.
 
-### NCU at 4096³ on H100 (Speed-of-Light summary)
+## Hopper: WGMMA + TMA
 
-The Hopper track is profiled with Nsight Compute 2026.2.1 on the same CUDA
-13.3.1 H100 worker (`sm_90a`, driver 620.70.10): `--set full
---clock-control none`, one launch after the correctness run plus five warmups
-(`--launch-skip 6`). The kernel2 report lives in
-`modal/reports/20261215T093343Z/` and reports 331.8 µs for the profiled launch,
-matching the 0.333 ms sweep median at 4096³.
+All Hopper kernels are raw CUDA/PTX and share one layout contract: A `M×K`
+row-major, B `N×K` row-major (K contiguous), C `M×N` row-major. The harness
+rounds random inputs to bf16, mirrors the exact same values into fp16 for
+cuBLAS, and compares every output element.
 
-| kernel | duration | Compute (SM) % | Memory % | DRAM % | L1/TEX % | L2 % | achieved occ. | regs/thread |
-|---|---|---|---|---|---|---|---|---|
-| kernel2 (128×128, 2 WG) | 331.8 µs | 42.8 | 58.1 | 18.0 | 35.5 | 57.9 | 24.1 % | 90 |
+### Kernels
 
-1. **Memory, not the tensor pipe, is the ceiling.** Compute (SM) throughput is
-   42.8% while the memory side reports 58.1% (L2 57.9%, DRAM only 18.0%): the
-   tile streams through L2 and shared memory, and the tensor pipe never becomes
-   the limiting resource. Tensor is still the busiest compute pipeline (42.8%);
-   ALU is second at 12.1% of executed instructions.
-
-2. **Occupancy is capped by registers, not shared memory.** 90 regs/thread
-   allows two 256-thread blocks per SM (Block Limit Registers = 2, Shared Mem =
-   3), so theoretical occupancy is 25% and achieved is 24.1% — 15.4 active warps
-   per SM, 3.86 per scheduler. There are no spills.
-
-3. **The gap is latency, not raw bandwidth.** Each scheduler issues an
-   instruction every 6.8 cycles (IPC 0.58, issue slots busy 14.3%) and has no
-   eligible warp in 85.4% of cycles; 12.5 of the 26.5 cycles between issues
-   (47%) are L1TEX scoreboard stalls. That is the signature of a single-stage
-   pipeline that waits synchronously for each tile: the fix is deeper staging
-   plus dedicated producer warps, which is exactly what kernel3 adds.
-
-The A10 rows above come from the Oct 2026 Ampere sweep; the H100 row comes from
-the Dec 15 2026 Hopper sweep. kernel1 and kernel3 have benchmark numbers but no
-NCU report yet, and B200 was benchmarked with the same harness but not profiled.
-
-### Running and profiling
-
-Standalone (needs `common/cuda_utils.cuh`; sizes must be multiples of the tile
-sizes, default 1024). The relative include resolves from the source file, so
-these commands work from the repo root:
-
-```bash
-nvcc -O3 -std=c++17 -arch=native gemm/Ampere/blocktiling_2d_f32.cu -o b2d
-./b2d 4096          # 4096 x 4096 x 4096
-./b2d 4096 2048 512 # M=4096, N=2048, K=512
-```
-
-No local CUDA toolkit required — `modal/run_cuda.py` copies the repo into a
-CUDA container, compiles, benchmarks, and NCU-profiles. See the root README for
-the full flag list. The A10 command that produced the original ladder and NCU
-write-up:
-
-```bash
-modal run modal/run_cuda.py --suite all --mode all --size 4096 --gpu a10 --open-reports
-```
-
-The H100 and B200 cross-generation tables were produced with:
-
-```bash
-modal run modal/run_cuda.py --suite all --mode sweep --gpu h100
-modal run modal/run_cuda.py --suite all --mode sweep --gpu b200
-```
-
-The current H100 cuBLAS HGEMM reference (CUDA 13.3.1, `sm_90a`, 5 reps) uses
-the focused suite and the `h100a` GPU config:
-
-```bash
-modal run modal/run_cuda.py --suite cublas_hgemm --mode sweep \
-  --sizes 2048,4096 --reps 5 --gpu h100a
-```
-
-Median-of-3 results land in `modal/reports/<run_id>/bench_all.csv` (all sizes
-128…4096, 3 reps). `--mode ncu-sweep` additionally writes one NCU report per
-kernel per size, exported as both `.ncu-rep` (GUI) and `_details.txt` /
-`_raw.csv` (text).
-
-### Methodology
-
-| | A10 (sm_86) | H100 (sm_90) | B200 (sm_100) |
-|---|---|---|---|
-| Where | Modal | Modal, GPU pinned as `H100!` | Modal |
-| CUDA | 12.4.0 | 12.4.0 | 13.3.1 |
-| Timing | 5 warmup + 50 timed launches per rep, 3 reps, median | same harness | same harness |
-| Correctness | sampled compare against a CPU reference; 0 mismatches at every size | same | same |
-| cuBLAS | `cublasSgemm` (default FP32, no TF32) and `cublasGemmEx` fp16→fp32→fp16 tensor-op | same calls | same calls |
-| Peak (dense) | 31.2 FP32 / 250 FP16 TC | 66.9 FP32 / 989.4 BF16 TC | 80 FP32 / 2250 BF16 TC |
-| NCU | `--launch-skip 6`, `--launch-count 1`, `--set full`, `--clock-control none` | kernel2 only (2026.2.1) | not profiled |
-
-The `h100` column above is the historical CUDA 12.4.0 convention. The Hopper
-track uses the `h100a` config (CUDA 13.3.1, `sm_90a`), which also builds raw
-WGMMA kernels; its cuBLAS HGEMM reference is the 5-rep table above. The Hopper
-kernel1, kernel2, and kernel3 rows use the same 5 warmup + 50 timed launches
-and 5 reps, with bf16 inputs mirrored to fp16 for the cuBLAS comparison and a
-full elementwise tolerance check.
-
-Reports: the A10 numbers come from `modal/reports/20261027T065855Z/`, with the
-smaller `20261027T065505Z/` and `20261027T065012Z/` runs alongside it. The
-H100 table comes from `modal/reports/20261105T064144Z/` and the B200 table from
-`modal/reports/20261105T065011Z/`. The Hopper kernel1 and kernel2 numbers come
-from the unified 5-rep sweep `20261215T102542Z/`, and the kernel1–kernel3 rows
-(plus cuBLAS HGEMM) are refreshed in `20261217T173927Z/`; its `bench_all.csv` is
-the cumulative table, and earlier kernel1-only sweeps are also archived under
-`modal/reports/`. The kernel2 NCU report is `20261215T093343Z/`. An A10 warmup
-after the directory move is in `modal/reports/20261105T063955Z/`.
-
-One caveat NCU itself prints on every report: profiling ran with
-`--clock-control none` so the SM frequency reflects whatever clocks the
-benchmark had ramped to (`nvidia-smi` snapshots: 1095–1290 MHz across the
-A10 run). Cross-kernel comparisons within a run are sound; absolute GFLOP/s can
-wobble a few percent with the state of the die that day. The H100/B200 sweep
-rows record their own clock snapshots in `bench_all.csv`.
-
-## Hopper
-
-`Hopper/kernel1.cu`, `Hopper/kernel2.cu`, `Hopper/kernel3.cu`, and
-`Hopper/kernel4.cu` are the raw CUDA/PTX rungs on this track. All use the same
-layout contract — A `M×K` row-major, B `N×K` row-major (K contiguous), C `M×N`
-row-major.
+| Kernel | CTA tile (BM×BN×BK) | Threads (warpgroups) | Roles | WGMMA shape | Accumulators / thread | Pipeline |
+|---|---|---|---|---|---|---|
+| kernel1 | 64×64×64 | 128 (1) | 1 compute WG | m64n64k16 | 32 | single-stage TMA |
+| kernel2 | 128×128×64 | 256 (2) | 2 compute WGs, 64 rows each | m64n128k16 | 64 | single-stage TMA |
+| kernel3 | 128×128×64 | 256 (2) | 1 producer + 1 consumer | m64n128k16 ×2 | 128 | 2-stage ring buffer |
+| kernel4 | 128×128×64 | 256 (2) | 1 producer + 1 consumer | m64n128k16 ×2 | 128 | 2-stage ring buffer |
+| kernel5 | 128×**256**×64 | **384 (3)** | 1 producer + **2 consumers**, 64 rows each | **m64n256k16** | 128 | 2-stage ring buffer |
 
 kernel1:
 
@@ -471,21 +385,136 @@ kernel4:
 - 154 registers/thread, 65.6 KB shared memory.
 - Marginal improvement over kernel3 (~417 vs ~415 TFLOP/s at 4096³).
 
-At 4096³ kernel1 runs at **279.2 TFLOP/s** (36.2% of cuBLAS HGEMM, 28.2% of the
-989.4 TFLOP/s dense BF16 peak), kernel2 at **412.5 TFLOP/s** (53.5%, 41.7%),
-kernel3 at **415.3 TFLOP/s** (53.9%, 42.0%), and kernel4 at **417.0 TFLOP/s**
-(54.1%, 42.1%). The kernel2→kernel3→kernel4 steps are marginal at large sizes
-because only 1 of 128 producer threads does useful work and the single consumer
-warpgroup saturates. The benefit is more visible at smaller sizes (1024³: 173 vs
-121 TFLOP/s) where the pipelining hides more of the TMA latency. The next rungs
-are multiple consumer warpgroups, software pipelining within the consumer, and a
-128×256 tile. The cuBLAS HGEMM reference measured in the latest sweep is
-**770.5 TFLOP/s** at 4096³, 77.9% of peak.
+kernel5:
+
+- 128×256×64 CTA tile, 384 threads (three warpgroups), flat grid
+  `(N/256)*(M/128)`. Warpgroup 0 is the producer; warpgroups 1 and 2 are
+  consumers owning output rows 0–63 and 64–127 respectively, both reading the
+  full 256-column B tile.
+- One `wgmma.mma_async.m64n256k16.f32.bf16.bf16` per consumer per K-slice,
+  128 fp32 accumulators per thread (`d[1][16][8]`). A single consumer on the
+  same tile would need 256 accumulators per thread, which hits the per-thread
+  register limit and makes ptxas serialize the wgmmas (C7511).
+- `full`/`empty` barriers are initialized with `consumNum * 128 + 1` arrivals so
+  both consumers wait on and release the same ring-buffer slot.
+- Separate TMA boxes for A (128×64) and B (256×64); 96 KB static shared memory
+  (2 stages × 48 KB).
+- Needs N to be a multiple of 256, so the 128³ point is not run.
+
+### Results (H100, sm_90a)
+
+TFLOP/s, median of 5 reps, each with 5 warmup + 50 timed launches. kernel1–4
+and cuBLAS come from the earlier sweeps listed under
+[Methodology](#methodology); kernel5 comes from `modal/reports/20261221T170249Z/`,
+where kernel4 (415.8) and cuBLAS (765.6) at 4096³ reproduced the older rows
+within about 1%. `% of cuBLAS` for kernel5 uses the cuBLAS column below (against
+its same-run cuBLAS it is 76.2%).
+
+| size | kernel1 (64×64, 1 WG) | kernel2 (128×128, 2 WG) | kernel3 (warp spec) | kernel4 | kernel5 (128×256, 2 consumers) | cuBLAS HGEMM |
+|---|---|---|---|---|---|---|
+| 128 | **0.96** | 0.69 | 0.77 | — | — | 0.73 |
+| 256 | **6.28** | 4.44 | 5.22 | 5.14† | 3.53 | 5.15 |
+| 512 | **35.12** | 24.88 | 32.07 | 32.06† | 20.68 | 46.08 |
+| 1024 | 146.62 | 121.08 | 173.04 | **173.25†** | 112.77 | 294.36 |
+| 2048 | 277.03 | 431.74 | 432.63 | 430.40† | **512.13** | 690.85 |
+| 4096 | 279.17 | 412.46 | 415.28 | 417.03 | **583.71** | 770.47 |
+| **4096³ time (ms)** | 0.492 | 0.333 | 0.331 | 0.330 | **0.235** | 0.178 |
+| **% of cuBLAS @ 4096³** | 36.2 | 53.5 | 53.9 | 54.1 | **75.8** | 100 |
+| **% of peak @ 4096³** | 28.2 | 41.7 | 42.0 | 42.1 | **59.0** | 77.9 |
+
+Bold marks the fastest hand-written kernel in each row. † kernel4 below 4096³
+was first measured in the kernel5 sweep (`20261221T170249Z/`); its 4096³ value
+there was 415.77.
+
+### cuBLAS HGEMM reference (sm_90a)
+
+The historical H100 SIMT table (under Ampere) uses CUDA 12.4.0. For the Hopper track, the
+shared `cublas_ref.cu` HGEMM baseline is also measured with the CUDA 13.3.1
+image and `sm_90a`, keeping the same `cublasGemmEx` fp16→fp32→fp16 call.
+Median of 5 reps, each with 5 warmup + 50 timed launches:
+
+| size | median | min | max | spread | SM clock | % of peak |
+|---|---|---|---|---|---|---|
+| 2048 | 680.6 TFLOP/s | 674.6 | 684.4 | 1.44% | 1980 MHz | 68.8% |
+| 4096 | 762.7 TFLOP/s | 761.6 | 763.3 | 0.22% | 1980 MHz | 77.1% |
+
+Both sizes report 0 mismatches. This focused run predates the patched-kernel
+sweep; the cuBLAS rows measured alongside the WGMMA kernels in the latest
+sweep give **764.0 TFLOP/s** at 4096³ (77.2% of peak), consistent with the
+focused run within run-to-run variance. Reproduce with:
+
+```bash
+modal run modal/run_cuda.py --suite cublas_hgemm --mode sweep \
+  --sizes 2048,4096 --reps 5 --gpu h100a
+```
+
+### NCU at 4096³ on H100 (Speed-of-Light summary)
+
+The Hopper track is profiled with Nsight Compute 2026.2.1 on the same CUDA
+13.3.1 H100 worker (`sm_90a`, driver 620.70.10): `--set full
+--clock-control none`, one launch after the correctness run plus five warmups
+(`--launch-skip 6`). The kernel2 report lives in
+`modal/reports/20261215T093343Z/` and reports 331.8 µs for the profiled launch,
+matching the 0.333 ms sweep median at 4096³.
+
+| kernel | duration | Compute (SM) % | Memory % | DRAM % | L1/TEX % | L2 % | achieved occ. | regs/thread |
+|---|---|---|---|---|---|---|---|---|
+| kernel2 (128×128, 2 WG) | 331.8 µs | 42.8 | 58.1 | 18.0 | 35.5 | 57.9 | 24.1 % | 90 |
+
+1. **Memory, not the tensor pipe, is the ceiling.** Compute (SM) throughput is
+   42.8% while the memory side reports 58.1% (L2 57.9%, DRAM only 18.0%): the
+   tile streams through L2 and shared memory, and the tensor pipe never becomes
+   the limiting resource. Tensor is still the busiest compute pipeline (42.8%);
+   ALU is second at 12.1% of executed instructions.
+
+2. **Occupancy is capped by registers, not shared memory.** 90 regs/thread
+   allows two 256-thread blocks per SM (Block Limit Registers = 2, Shared Mem =
+   3), so theoretical occupancy is 25% and achieved is 24.1% — 15.4 active warps
+   per SM, 3.86 per scheduler. There are no spills.
+
+3. **The gap is latency, not raw bandwidth.** Each scheduler issues an
+   instruction every 6.8 cycles (IPC 0.58, issue slots busy 14.3%) and has no
+   eligible warp in 85.4% of cycles; 12.5 of the 26.5 cycles between issues
+   (47%) are L1TEX scoreboard stalls. That is the signature of a single-stage
+   pipeline that waits synchronously for each tile: the fix is deeper staging
+   plus dedicated producer warps, which is exactly what kernel3 adds.
+
+The A10 NCU rows (under Ampere) come from the Oct 2026 Ampere sweep; the H100 row comes from
+the Dec 15 2026 Hopper sweep. kernel1 and kernel3–kernel5 have benchmark numbers but no
+NCU report yet, and B200 was benchmarked with the same harness but not profiled.
+
+### Analysis
+
+kernel1 → kernel2: doubling the CTA tile to 128×128 and splitting it across two
+warpgroups takes 4096³ from 279 to 412 TFLOP/s, but NCU shows kernel2 is bound
+by latency: one synchronous TMA stage per K-slice.
+
+kernel2 → kernel3 → kernel4: warp specialization (one producer warpgroup, one
+consumer, 2-stage ring buffer) is marginal at large sizes (412 → 415 → 417
+TFLOP/s) because only 1 of the 128 producer threads does useful work and the
+single consumer warpgroup saturates. The gain is visible at smaller sizes
+(1024³: 173 vs 121 TFLOP/s), where pipelining hides more of the TMA latency
+relative to the total number of K-loop iterations.
+
+kernel4 → kernel5: widening the tile to 128×256 raises the work per byte loaded
+into shared memory (≈64 → ≈85 FLOPs per byte of A+B per K-block), and splitting
+it across two consumer warpgroups keeps each thread at 128 accumulators. That
+gives **583.7 TFLOP/s** at 4096³ (+40% over kernel4, 75.8% of cuBLAS, 59.0% of
+the 989.4 TFLOP/s dense BF16 peak) and +19% at 2048³. At 1024³ and below
+kernel5 is slower than kernel4: a 128×256 tile launches half as many CTAs
+(32 at 1024³ for 132 SMs), so most of the GPU is idle.
+
+### Reproduce
 
 ```bash
 modal run modal/run_cuda.py --suite hopper_gemm \
   --jobs wgmma_kernel1,wgmma_kernel2,wgmma_kernel3,wgmma_kernel4,cublas_hgemm --mode sweep \
   --sizes 128,256,512,1024,2048,4096 --reps 5 --gpu h100a
+
+# kernel5 needs N % 256 == 0, so drop 128:
+modal run modal/run_cuda.py --suite hopper_gemm \
+  --jobs wgmma_kernel4,wgmma_kernel5,cublas_hgemm --mode sweep \
+  --sizes 256,512,1024,2048,4096 --reps 5 --gpu h100a
 ```
 
 ## Blackwell
@@ -494,6 +523,30 @@ modal run modal/run_cuda.py --suite hopper_gemm \
 `.gitkeep`; there are no kernels or benchmark rows yet. Implementation style
 and file progression are TBD. Candidate topics: UMMA with Tensor Memory, TMA,
 clusters / multicast, 2-SM MMA, and the epilogue.
+
+## Figures
+
+Regenerate anytime with `.venv/bin/python gemm/figures/make_figures.py
+[path/to/bench_all.csv]` (matplotlib inside the repo venv; the script defaults
+to the Oct 27 2026 A10 sweep). The script filters the accumulated CSV by
+architecture: `sm_86` rows produce the A10 ladder, `sm_90a` rows produce the
+Hopper WGMMA charts. Passing a report that contains both — for example
+`modal/reports/20261217T173927Z/bench_all.csv` — regenerates all five figures.
+For `sm_90a` the script takes the latest run per (kernel, size), so split
+sweeps and older kernel revisions are not mixed.
+
+![GFLOP/s vs size, fp32 ladder vs cuBLAS SGEMM](figures/f32_gflops_vs_size.png)
+
+![GFLOP/s vs size, fp16 storage vs cuBLAS HGEMM](figures/f16_gflops_vs_size.png)
+
+![Best Ampere SIMT kernel as % of cuBLAS](figures/blocktiling_2d_vs_cublas.png)
+
+![TFLOP/s vs size, Hopper WGMMA + TMA vs cuBLAS HGEMM](figures/hopper_gflops_vs_size.png)
+
+![kernel1–kernel3 as % of cuBLAS HGEMM on H100](figures/hopper_vs_cublas.png)
+
+The Hopper figures above predate kernel5; rerun `make_figures.py` on a report
+that includes the kernel5 rows to add it.
 
 ## Roadmap
 
@@ -517,14 +570,18 @@ clusters / multicast, 2-SM MMA, and the epilogue.
 - [x] Choose the implementation style: raw CUDA C++/PTX under `gemm/Hopper`
 - [x] kernel1: TMA loads + `wgmma.mma_async` (64×64×64, one warpgroup,
   single-stage pipeline)
-- [x] kernel2: 128×128×64 tile, two warpgroups, `m64n128k16` (413 TFLOP/s
+- [x] kernel2: 128×128×64 tile, two warpgroups, `m64n128k16` (412 TFLOP/s
   at 4096³)
 - [x] kernel3: Warp specialization (producer/consumer) with 2-stage ring buffer
   (415 TFLOP/s at 4096³)
 - [x] kernel4: Warp specialization variant (417 TFLOP/s at 4096³)
-- [ ] Multiple consumer warpgroups to utilize idle producer threads
-- [ ] Software pipelining within the consumer (overlap WGMMA batches)
-- [ ] 128×256 tile with two atoms per warpgroup
+- [x] kernel5: 128×256 tile, two consumer warpgroups, `m64n256k16`
+  (584 TFLOP/s at 4096³)
+- [ ] Software pipelining within the consumer (overlap WGMMA batches instead of
+  `warpgroup_wait<0>()` every K-block)
+- [ ] Fill the GPU at small/medium sizes (1024³ launches only 32 CTAs with
+  128×256 tiles)
+- [ ] NCU profiles for kernel3–kernel5
 
 ### Blackwell
 
