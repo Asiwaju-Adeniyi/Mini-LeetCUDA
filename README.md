@@ -104,8 +104,9 @@ basic|detailed|full`, `--nsys` (also record an Nsight Systems timeline),
 
 `ncu` reports, `_details.txt`/`_raw.csv` text exports, per-run metadata, and
 the rolling `bench_all.csv` all land in `modal/reports/<run_id>/` (downloaded
-from the `minileetcuda-reports` Modal volume). Benchmark results and NCU
-findings are discussed in [`gemm/README.md`](gemm/README.md).
+from the `minileetcuda-reports` Modal volume). Benchmark results are in
+[`gemm/README.md`](gemm/README.md); NCU findings are in
+[`gemm/NCU.md`](gemm/NCU.md).
 
 ---
 
