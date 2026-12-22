@@ -215,8 +215,27 @@ __device__ __forceinline__ void wgmma(float d[WGMMA_N / 16][8], bf16* sA, bf16* 
 }
 
 
+// Grouped (L2-friendly) tile order. Output tiles are walked in groups of
+// groupM x groupN tiles: groupM tile-rows form a band, and each band is cut into
+// blocks groupN tiles wide. With 128 CTAs striding over tile ids, wave j
+// (ids 128j .. 128j+127) is exactly one 16 x 8 block of tiles = 2048 x 2048
+// elements of C, so CTAs running at the same time share A rows and B columns
+// in L2. Edge bands/blocks are narrower; the mapping stays one-to-one.
+template <int groupM, int groupN>
+__device__ __forceinline__ void groupedTile(int tile, int numMtiles, int numNtiles,
+                                            int& numMblock, int& numNblock) {
+    const int band = tile / (groupM * numNtiles);
+    const int bandStart = band * groupM;
+    const int gm = min(groupM, numMtiles - bandStart);
+    const int r = tile - band * groupM * numNtiles;
+    const int block = r / (gm * groupN);
+    const int q = r - block * gm * groupN;
+    numMblock = bandStart + q % gm;
+    numNblock = block * groupN + q / gm;
+}
+
 template<int BM, int BN, int BK, int sizeQ, int threadNum>
-__global__ __launch_bounds__(threadNum) void kernel5(int M, int K, int N, bf16* C,
+__global__ __launch_bounds__(threadNum) void kernel6(int M, int K, int N, bf16* C,
     const __grid_constant__ CUtensorMap tensorMapA,
     const __grid_constant__ CUtensorMap tensorMapB) {
 
@@ -237,8 +256,16 @@ __global__ __launch_bounds__(threadNum) void kernel5(int M, int K, int N, bf16* 
     __shared__ barrier full[sizeQ];
 
     const int numKblock = K / BK;
-    int numMblock = blockIdx.x / (N/BN);
-    int numNblock = blockIdx.x % (N/BN);
+
+    // Persistent schedule: CTAs stride over tile ids (tile = blockIdx.x,
+    // blockIdx.x + gridDim.x, ...), so the tiles in flight at any moment are
+    // consecutive ids; groupedTile() turns those ids into a compact 2D patch.
+    constexpr int groupM = 16;
+    constexpr int groupN = 8;
+    const int numMtiles = M / BM;
+    const int numNtiles = N / BN;
+    const int numTiles = numMtiles * numNtiles;
+
     int wgId = threadIdx.x / 128;
     int wgLane = threadIdx.x % 128;
 
@@ -253,14 +280,22 @@ __global__ __launch_bounds__(threadNum) void kernel5(int M, int K, int N, bf16* 
 
     if (wgId == 0) {
         if (wgLane == 0) {
+            // idxQ lives across tiles: the queue and barriers are never reset,
+            // so as soon as a tile's last chunk is issued the producer moves on
+            // to the next tile's first chunk, while consumers are still storing.
             int idxQ = 0;
-            for (int i = 0; i < numKblock; i++, idxQ++) {
-                if (idxQ == sizeQ) idxQ = 0;
+            for (int tile = blockIdx.x; tile < numTiles; tile += gridDim.x) {
+                int numMblock, numNblock;
+                groupedTile<groupM, groupN>(tile, numMtiles, numNtiles, numMblock, numNblock);
 
-                empty[idxQ].wait(empty[idxQ].arrive());
-                cde::cp_async_bulk_tensor_2d_global_to_shared(&sA[idxQ * BM * BK], &tensorMapA, i * BK, numMblock * BM, full[idxQ]);
-                cde::cp_async_bulk_tensor_2d_global_to_shared(&sB[idxQ * BN * BK], &tensorMapB, i * BK, numNblock * BN, full[idxQ]);
-                cuda::device::barrier_arrive_tx(full[idxQ], 1, (BK * BN + BK * BM) * sizeof(bf16));
+                for (int i = 0; i < numKblock; i++, idxQ++) {
+                    if (idxQ == sizeQ) idxQ = 0;
+
+                    empty[idxQ].wait(empty[idxQ].arrive());
+                    cde::cp_async_bulk_tensor_2d_global_to_shared(&sA[idxQ * BM * BK], &tensorMapA, i * BK, numMblock * BM, full[idxQ]);
+                    cde::cp_async_bulk_tensor_2d_global_to_shared(&sB[idxQ * BN * BK], &tensorMapB, i * BK, numNblock * BN, full[idxQ]);
+                    cuda::device::barrier_arrive_tx(full[idxQ], 1, (BK * BN + BK * BM) * sizeof(bf16));
+                }
             }
         }
     } else {
@@ -271,8 +306,14 @@ __global__ __launch_bounds__(threadNum) void kernel5(int M, int K, int N, bf16* 
         }
 
         float d[BMworkerNum / WGMMA_M][WGMMA_N / 16][8];
-        memset(d, 0, sizeof(d));
+        // Same idea as the producer: idxQ carries over, so the next tile reads
+        // the queue slot right after the one this tile finished on.
         int idxQ = 0;
+
+        for (int tile = blockIdx.x; tile < numTiles; tile += gridDim.x) {
+        int numMblock, numNblock;
+        groupedTile<groupM, groupN>(tile, numMtiles, numNtiles, numMblock, numNblock);
+        memset(d, 0, sizeof(d));
 
         for (int i = 0; i < numKblock; i++, idxQ++) {
             if (idxQ == sizeQ) idxQ = 0;
@@ -322,6 +363,7 @@ __global__ __launch_bounds__(threadNum) void kernel5(int M, int K, int N, bf16* 
                     *reinterpret_cast<uint32_t*>(pair3);
             }
         }
+        }  // tile loop
     }
 }
 
@@ -378,11 +420,17 @@ int main(int argc, char** argv) {
     const CUtensorMap& tmap_a = tmaps.first;
     const CUtensorMap& tmap_b = tmaps.second;
 
+    // Persistent launch with 128 CTAs (not all 132 SMs) so each wave of tile ids
+    // is exactly one 16 x 8 group; fewer CTAs if there are fewer tiles.
+    int numSM = 0;
+    CUDA_CHECK(cudaDeviceGetAttribute(&numSM, cudaDevAttrMultiProcessorCount, 0));
+    numSM = std::min(numSM, 128);
+    const int numTiles = (M / BM) * (N / BN);
     const dim3 block(threadNum);
-    const dim3 grid((M / BM) * (N / BN));
+    const dim3 grid(std::min(numSM, numTiles));
 
     auto launch = [&]() {
-        kernel5<BM, BN, BK, sizeQ, threadNum><<<grid, block>>>(M, K, N, d_c, tmap_a, tmap_b);
+        kernel6<BM, BN, BK, sizeQ, threadNum><<<grid, block>>>(M, K, N, d_c, tmap_a, tmap_b);
     };
 
     launch();
@@ -419,11 +467,11 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::printf("kernel5 mismatches: %d\n", bad);
-    std::printf("kernel5 max_abs_diff: %.6g max_rel_diff: %.6g\n", max_abs, max_rel);
+    std::printf("kernel6 mismatches: %d\n", bad);
+    std::printf("kernel6 max_abs_diff: %.6g max_rel_diff: %.6g\n", max_abs, max_rel);
 
     const float ms = benchmark_ms(launch);
-    std::printf("kernel5: %.3f ms, %.2f GFLOP/s\n", ms, gflops(M, N, K, ms));
+    std::printf("kernel6: %.3f ms, %.2f GFLOP/s\n", ms, gflops(M, N, K, ms));
 
     CUBLAS_CHECK(cublasDestroy(handle));
     CUDA_CHECK(cudaFree(d_a));
