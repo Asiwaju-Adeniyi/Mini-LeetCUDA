@@ -1,6 +1,6 @@
 # GEMM: Ampere, Hopper
 
-## NOTE: All Kernels Are Handwritten For Learning Purposes while other stuff like host harnesses, benchmark codes, README, etc. are written (and will be written) by agents.
+## NOTE: Kernels 1-5 Are Handwritten For Learning Purposes but Claude helped push the remaining kernels to beat CuBLAS. Also other stuff like host harnesses, benchmark codes, README, etc. are written (and will be written) by agents.
 
 Square GEMM, `M = N = K`. Each kernel is listed at its best-performing size,
 next to cuBLAS at that same size. `% of peak` is against the GPU's dense
