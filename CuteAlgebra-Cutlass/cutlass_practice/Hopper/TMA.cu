@@ -56,11 +56,11 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
 
     __shared__ T smemBufferA[mBlock * kBlock];
     __shared__ T smemBufferB[nBlock * kBlock];
-    __shared__ uint64_t tma_mbarrier; //barrier to synchronize the single thread triggering the TMA instruction and the remaining threads.
+    __shared__ uint64_t tma_mbarrier; //It wraps the PTX instruciton mbarrier.init.shared.b64 barrier to synchronize the single thread triggering the TMA instruction and the remaining threads.
     //This is different from a fence (which helps to synchronize the async proxy (tma here) with generic proxies i.e. other memory operations that are synchronous. 
     
 
-    //In CUDA C++, barriers require 3 things: arrival counts, transaction byte count, phase (0, 1). 
+    //In CUDA, barriers require 3 things: arrival counts, transaction byte count, phase (0, 1). 
     //I use transaction bytes here. 
     constexpr int exp_trans_bytesA = mBlock * kBlock * sizeof(T); 
     constexpr int exp_trans_bytesB = nBlock * kBlock * sizeof(T);
@@ -86,7 +86,7 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
 
       initialize_barrier(tma_mbarrier, 1); //since one thread triggers the TMA instruction. 
 
-      set_barrier_transaction_bytes(tma_mbarrier, exp_trans_bytesA);
+      set_barrier_transaction_bytes(tma_mbarrier, exp_trans_bytesA); //set_barrier_transaction_bytes is a wrapper for the PTX instruction mbarrier.arrive.expect_tx.shared::cta.b64
       set_barrier_transaction_bytes(tma_mbarrier, exp_trans_bytesB);
 
      auto loadSliceA = tmaLoadA.get_slice(0);
@@ -119,7 +119,7 @@ void host_TMA_store(T* A, T* B, I M, I N) {
 
   // shared memory layout declarations for B
   auto smemLayoutA = make_layout(make_shape(BM, BN), LayoutRight{});
-  auto smemLayoutB = make_layout(make_shape(BN, BM), LayoutRight{});
+  auto smemLayoutB = make_layout(make_shape(BN, BK), LayoutRight{});
 
   //build TMA store copy object
   auto tmaStore = make_tma_copy(SM90_TMA_STORE{}, gmemTensor, smemLayout);
