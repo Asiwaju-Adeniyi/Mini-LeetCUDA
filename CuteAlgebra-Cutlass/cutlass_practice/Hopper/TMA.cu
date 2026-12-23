@@ -1,4 +1,4 @@
-// WGMMA GEMM TMA. 
+// WGMMA GEMM TMA from the Colfax article. 
 
 #include <cstdio>
 #include <cuda_runtime.h>
@@ -80,9 +80,9 @@ __global__ void kernel_TMA_load(__grid_constant__ const TmaLoadA tmaLoadA, __gri
 
     //Carving out tiles per CTA for loading both A and B. 
       auto gmemTensorCoordCta_A = 
-      local_tile(gmemTensorCoordA, Tile<Int<mBlock>, Int<kBlock>>{}, make_coord(blockIdx.x, blockIdx.y));
+      local_tile(gmemTensorCoordA, Tile<Int<mBlock>, Int<kBlock>>{}, make_coord(BM, BK));
       auto gmemTensorCoordCta_B = 
-      local_tile(gmemTensorCoordB, Tile<Int<nBlock>, Int<kBlock>>{}, make_coord(blockIdx.x, blockIdx.y));
+      local_tile(gmemTensorCoordB, Tile<Int<nBlock>, Int<kBlock>>{}, make_coord(BN, bBK));
 
       initialize_barrier(tma_mbarrier, 1); //since one thread triggers the TMA instruction. 
 
@@ -149,7 +149,7 @@ __global__ void kernel_TMA_Store(__grid_constant__ const TmaStore tmaStore,
 
   if (threadIdx.x == 0) {
     auto gmemTensorC = tmaStore.get_tma_tensor(shape(gmemTensor));
-    auto gmemTensorCtile = local_tile(gmemTensorC, Tile<Int<BM>, Int<BN>>{}, make_coord(blockIdx.x, blockIdx.y));
+    auto gmemTensorCtile = local_tile(gmemTensorC, Tile<Int<BM>, Int<BN>>{}, make_coord(BN, BM));
 
     auto tma_store_per_block = tmaStore.get_slice(0);
 
@@ -164,6 +164,5 @@ __global__ void kernel_TMA_Store(__grid_constant__ const TmaStore tmaStore,
 
 
 
-
-
+//Something like if (cute::thread(0)) {cute::print(gmem_tensor_coord)}
 
